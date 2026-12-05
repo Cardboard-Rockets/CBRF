@@ -497,4 +497,4 @@
 
 ## Результаты этапа 03
 
-Реализация Reader/Lexer/Parser, source spans, typed DDL и private spool подготовлена. Все 68 файлов corpus реально обрабатываются Core, восемь семантических отказов отложены до этапа 04. Ограничения крупнейшей строки/записи и metadata сохранены в docs/specification/stage-03.md, OQ-13 остаётся открытым. Статус до завершения CI — частичный.
+Реализация Reader/Lexer/Parser, source spans, typed DDL и private spool подготовлена. Все 68 файлов corpus реально обрабатываются Core, восемь семантических отказов отложены до этапа 04. Ограничения крупнейшей строки/записи и metadata сохранены в docs/specification/stage-03.md, OQ-13 остаётся открытым. Этап 03 завершён. CI run 47511137292 подтвердил 389/389 тестов на Windows, macOS и Linux, MySQL availability и secret scan. Этап 04 ожидает отдельного поручения.

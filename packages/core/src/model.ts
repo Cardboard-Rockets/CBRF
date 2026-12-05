@@ -18,6 +18,8 @@ export type Value =
   | { kind: "string"; value: string; span: Span }
   | { kind: "null" | "default"; span: Span };
 export interface Selection {
+  nameSpan?: Span;
+  columnSpans?: Span[];
   id: number;
   table: string;
   columns: string[] | "*";
@@ -25,12 +27,14 @@ export interface Selection {
   span: Span;
 }
 export interface RecordEntry {
+  terminatorSpan?: Span;
   selection: Selection;
   ordinal: number;
   values: Value[];
   span: Span;
 }
 export interface Diagnostic {
+  related?: Span[];
   code: string;
   category: "encoding" | "syntax" | "semantic";
   severity: "error";

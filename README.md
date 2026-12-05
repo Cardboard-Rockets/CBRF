@@ -86,3 +86,7 @@ GitHub Actions run 47486769793 для коммита eab8864 успешно пр
 ## Этап 03
 
 CBRF Core предоставляет потоковые parseFile/parseDocument/parseBytes, типизированный DDL и дисковый spool. Контракты, освобождение ресурсов и ограничения описаны в [документации этапа](docs/specification/stage-03.md). Проверки включаются в npm test, измерения запускаются после npm run build через node scripts/benchmark-parser.mjs.
+
+## Этап 04
+
+Автономные validateDocument и validateParsedDocument возвращают ошибки и явные server-required проверки без подключения к MySQL. [Контракт и ограничения](docs/specification/stage-04.md).

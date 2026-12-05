@@ -15,6 +15,7 @@ import {
 } from "./model.js";
 
 export interface Definition {
+  nameSpan?: Span;
   table: string;
   elements: DdlNode[];
   span: Span;
@@ -118,6 +119,7 @@ export async function parseDocument(
             {
               selection: active,
               ordinal: spool.count,
+              terminatorSpan: pointSpan(position),
               values,
               span: { start: recordStart, end: line.span.end },
             },
@@ -136,6 +138,7 @@ export async function parseDocument(
         if (id.length !== rest.length) fail("SYNTAX_ERROR");
         definition = {
           table: id.name,
+          nameSpan: pointSpan(pos),
           elements: [],
           span: { start: position, end: line.span.end },
         };
@@ -151,6 +154,7 @@ export async function parseDocument(
         }
         if (values) fail("UNTERMINATED_BLOCK");
         if (selection) {
+          selection.columnSpans?.push(pointSpan(pos));
           if (rest === "*") {
             if (Array.isArray(selection.columns)) selection.columns.push("*");
           } else {
@@ -165,6 +169,8 @@ export async function parseDocument(
         if (!/^\|[ \t]*[?+]?$/.test(suffix)) fail("SYNTAX_ERROR");
         selection = {
           id: selections.length,
+          nameSpan: pointSpan(pos),
+          columnSpans: [],
           table: id.name,
           columns: [],
           mode: suffix.endsWith("?")

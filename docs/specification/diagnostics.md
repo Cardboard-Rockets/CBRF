@@ -30,6 +30,12 @@
 | INVALID_BASE64                | semantic            | Некорректное каноническое значение Base64.      | Invalid canonical Base64 value.                |
 | UNSUPPORTED_STRUCTURE_ELEMENT | semantic            | Элемент структуры не входит в профиль.          | Structure element is outside the profile.      |
 
+| COLUMN_NOT_FOUND | semantic | Столбец отсутствует в определении таблицы. | Column is absent from the table definition. |
+| DUPLICATE_COLUMN_DEFINITION | semantic | Столбец определён повторно. | Column defined more than once. |
+| INVALID_STRUCTURE | semantic | Некорректная структура таблицы. | Invalid table structure. |
+| GENERATED_COLUMN_SELECTED | semantic | Вычисляемый столбец недоступен для вставки. | Generated column is not writable. |
+| VALUE_CONVERSION_ERROR | semantic | Значение не соответствует определению столбца. | Value does not match the column definition. |
+
 `INVALID_COLUMN_SELECTION` имеет категорию `syntax` при пустом списке и `semantic` при смешении wildcard с явными столбцами. Одиночный CR получает `INVALID_ENCODING`. `SYNTAX_ERROR` охватывает неизвестный маркер, inline-комментарий, ошибочное специальное значение ; новый блок до обязательного разделителя получает UNTERMINATED_BLOCK на новом маркере. Неподдерживаемая DDL-конструкция отличается от повреждённой грамматики DDL, для которой используется `SYNTAX_ERROR`.
 
 ## Приоритет и место ошибки

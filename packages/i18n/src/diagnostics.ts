@@ -70,6 +70,26 @@ const diagnosticMessages: Readonly<
     ru: "Элемент структуры не входит в профиль.",
     en: "Structure element is outside the profile.",
   },
+  COLUMN_NOT_FOUND: {
+    ru: "Столбец отсутствует в определении таблицы.",
+    en: "Column is absent from the table definition.",
+  },
+  DUPLICATE_COLUMN_DEFINITION: {
+    ru: "Столбец определён повторно.",
+    en: "Column defined more than once.",
+  },
+  INVALID_STRUCTURE: {
+    ru: "Некорректная структура таблицы.",
+    en: "Invalid table structure.",
+  },
+  GENERATED_COLUMN_SELECTED: {
+    ru: "Вычисляемый столбец недоступен для вставки.",
+    en: "Generated column is not writable.",
+  },
+  VALUE_CONVERSION_ERROR: {
+    ru: "Значение не соответствует определению столбца.",
+    en: "Value does not match the column definition.",
+  },
   CANCELLED: { ru: "Операция отменена.", en: "Operation cancelled." },
 });
 

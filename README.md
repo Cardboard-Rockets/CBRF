@@ -82,3 +82,7 @@ GitHub Actions run 47486769793 для коммита eab8864 успешно пр
 ## Этап 02
 
 Формальная грамматика, DDL-профиль, каталог диагностик и эталонный corpus описаны в [отчёте этапа](docs/specification/stage-02.md). `npm test` выполняет проверки целостности corpus вместе с регрессионными тестами инфраструктуры. Исполняемый parser предусмотрен этапом 03.
+
+## Этап 03
+
+CBRF Core предоставляет потоковые parseFile/parseDocument/parseBytes, типизированный DDL и дисковый spool. Контракты, освобождение ресурсов и ограничения описаны в [документации этапа](docs/specification/stage-03.md). Проверки включаются в npm test, измерения запускаются после npm run build через node scripts/benchmark-parser.mjs.

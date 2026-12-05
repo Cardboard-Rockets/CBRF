@@ -1,0 +1,86 @@
+/** Shared safe diagnostic text, mirrored from the normative RU/EN catalogue. */
+const diagnosticMessages: Readonly<
+  Record<string, Readonly<{ ru: string; en: string }>>
+> = Object.freeze({
+  INVALID_ENCODING: {
+    ru: "Некорректная кодировка или окончание строки.",
+    en: "Invalid encoding or line ending.",
+  },
+  SYNTAX_ERROR: {
+    ru: "Недопустимая конструкция CBRF.",
+    en: "Invalid CBRF construct.",
+  },
+  INVALID_WHITESPACE: {
+    ru: "Недопустимый пробельный символ.",
+    en: "Invalid whitespace character.",
+  },
+  INVALID_IDENTIFIER: {
+    ru: "Некорректный идентификатор.",
+    en: "Invalid identifier.",
+  },
+  INVALID_ESCAPE: {
+    ru: "Некорректная escape-последовательность.",
+    en: "Invalid escape sequence.",
+  },
+  UNTERMINATED_STRING: {
+    ru: "Строковый литерал не закрыт.",
+    en: "Unterminated string literal.",
+  },
+  UNTERMINATED_BLOCK: {
+    ru: "Блок не завершён разделителем.",
+    en: "Block terminator is missing.",
+  },
+  UNSUPPORTED_CBRF_VERSION: {
+    ru: "Версия формата не поддерживается.",
+    en: "Unsupported format version.",
+  },
+  LATE_VERSION_DECLARATION: {
+    ru: "Версия объявлена после второй строки.",
+    en: "Version declared after the second line.",
+  },
+  DUPLICATE_VERSION_DECLARATION: {
+    ru: "Версия объявлена повторно.",
+    en: "Duplicate version declaration.",
+  },
+  MISSING_SELECTION: {
+    ru: "Перед записью требуется выбор таблицы.",
+    en: "A table selection is required before a record.",
+  },
+  INVALID_COLUMN_SELECTION: {
+    ru: "Некорректный список столбцов.",
+    en: "Invalid column selection.",
+  },
+  DUPLICATE_COLUMN_SELECTION: {
+    ru: "Столбец выбран повторно.",
+    en: "Column selected more than once.",
+  },
+  DUPLICATE_TABLE_DEFINITION: {
+    ru: "Структура таблицы определена повторно.",
+    en: "Table structure defined more than once.",
+  },
+  VALUE_COUNT_MISMATCH: {
+    ru: "Число значений не соответствует числу столбцов.",
+    en: "Value count does not match column count.",
+  },
+  INVALID_BASE64: {
+    ru: "Некорректное каноническое значение Base64.",
+    en: "Invalid canonical Base64 value.",
+  },
+  UNSUPPORTED_STRUCTURE_ELEMENT: {
+    ru: "Элемент структуры не входит в профиль.",
+    en: "Structure element is outside the profile.",
+  },
+  CANCELLED: { ru: "Операция отменена.", en: "Operation cancelled." },
+});
+
+/** Unknown locale falls back to English; unknown codes never echo untrusted input. */
+export function formatDiagnostic(code: string, locale: string = "en"): string {
+  const language = locale === "ru" ? "ru" : "en";
+  const message = Object.hasOwn(diagnosticMessages, code)
+    ? diagnosticMessages[code]
+    : undefined;
+  return (
+    message?.[language] ??
+    (language === "ru" ? "Ошибка операции CBRF." : "CBRF operation failed.")
+  );
+}

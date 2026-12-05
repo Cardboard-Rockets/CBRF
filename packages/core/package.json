@@ -5,6 +5,17 @@
   "type": "module",
   "dependencies": {
     "@cbrf-local/shared": "0.0.0",
-    "mysql2": "3.26.1"
+    "mysql2": "3.26.1",
+    "@cbrf-local/i18n": "0.0.0"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   }
 }

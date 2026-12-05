@@ -1,0 +1,10 @@
+{
+  "name": "@cbrf-local/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@cbrf-local/shared": "0.0.0",
+    "mysql2": "3.26.1"
+  }
+}

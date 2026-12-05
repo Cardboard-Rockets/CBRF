@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+.context-shears/
+package-lock.json
+
+# These are the approved inputs to the implementation.
+AGENTS.md
+SKILLS.md
+TZ.md
+CBRF_SPECIFICATION.md
+ARCHITECTURE.md
+DEVELOPMENT_PLAN.md

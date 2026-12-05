@@ -1,0 +1,11 @@
+{
+  "name": "@cbrf-local/vscode",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@cbrf-local/core": "0.0.0",
+    "@cbrf-local/i18n": "0.0.0",
+    "@cbrf-local/ui": "0.0.0"
+  }
+}

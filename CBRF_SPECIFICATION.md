@@ -1,8 +1,8 @@
 # CBRF Specification — CardBoard Rockets Format 1.0
 
-Дата: 5 декабря 2026 года. Статус: проект спецификации на основании утверждённых требований. Реализация отсутствует. Совместимый окончательный парсер нельзя объявлять готовым до утверждения отмеченных ниже деталей грамматики и матрицы MySQL.
+Дата: 5 декабря 2026 года. Статус: решения №39–51 утверждены. Внешняя грамматика уточнена ниже. Конечная DDL-грамматика, матрица типов и эталонный corpus подлежат детализации на этапе 02. Парсер ещё не реализован.
 
-Нормативный источник — [TZ.md](TZ.md), REQ-01—REQ-38. Архитектурное исполнение — [ARCHITECTURE.md](ARCHITECTURE.md), тестирование — [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md), правила работы — [AGENTS.md](AGENTS.md). Термины «обязательно» и «запрещено» закрепляют согласованные решения. Метки P обозначают **предложения**, а не уже утверждённые правила. Открытые вопросы OQ ведутся в ТЗ.
+Нормативный источник — [TZ.md](TZ.md), REQ-01—REQ-51. Архитектурное исполнение — [ARCHITECTURE.md](ARCHITECTURE.md), тестирование — [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md), правила работы — [AGENTS.md](AGENTS.md). Термины «обязательно» и «запрещено» закрепляют согласованные решения. P-01—P-08 и P-DDL утверждены решениями №39–47. Открытые детали реализации отмечаются отдельно. Открытые вопросы OQ ведутся в ТЗ.
 
 ## 1. Область действия
 
@@ -14,22 +14,24 @@ CBRF — человекочитаемый текстовый DSL для стру
 
 Нормативно: UTF-8, чтение с BOM и без него, LF и CRLF. Экспорт — UTF-8 без BOM и LF. Первая строка содержит идентификатор БД. Пустые строки разрешены после первой строки; переносы внутри значений экранируются, каждое значение занимает одну физическую строку.
 
-Позиции диагностик относятся к физическому исходному файлу, включая комментарии и пустые строки. Нумерацию строк с 1 и столбцов по Unicode-символам **предлагается** утвердить как P-01; точный способ подсчёта столбцов при surrogate pairs согласовать с VS Code. BOM не является частью идентификатора.
+Позиции диагностик относятся к физическому исходному файлу, включая комментарии и пустые строки. Строки и столбцы нумеруются с 1, столбцы считаются по кодовым точкам Unicode согласно REQ-39; адаптер VS Code преобразует координаты в UTF-16 с нуля. BOM не является частью идентификатора.
 
-### Профиль уточнений, требующий согласования
+### Утверждённый профиль решений №39–46
 
-| ID | Предлагаемое точное правило | Причина |
+Нормативный полный текст находится в TZ.md, REQ-39—REQ-46. P-01—P-08 утверждены.
+
+| ID | Решение | Требование |
 |---|---|---|
-| P-01 | BOM только в начале; невалидный UTF-8 и одиночный CR отклонять; позиции строк с 1 | Однозначное декодирование и диагностика |
-| P-02 | `%CBRF 1.0` только на второй физической строке, если присутствует; комментарий/пустая строка на второй строке означает отсутствие директивы; поздняя директива — ошибка | REQ-15 говорит «вторая строка», но требует согласовать сочетание с комментариями |
-| P-03 | Вне литералов разрешать только SP/HT как горизонтальный пробел; отступ и конечные SP/HT разрешать у всех конструкций кроме первой строки; пробел между `%CBRF` и номером обязателен | Детализация REQ-17; не вводить автоматическую Unicode-нормализацию |
-| P-04 | Bare identifier ограничить буквами ASCII/`_` с последующими буквами/цифрами/`_`/`$`; остальные допустимые MySQL имена писать в backticks | Это безопасный предлагаемый лексический профиль, не согласованное ограничение имён MySQL |
-| P-05 | EOF разрешать сразу после последнего `---` без LF; незавершённый непустой блок не закрывать автоматически | Не допускать незаметно обрезанные записи |
-| P-06 | Не смешивать определения таблиц и незавершённые блоки; `@table` допускается между завершёнными блоками и не меняет последний выбор для данных | Исходный выбор действует до следующего выбора; расположение определений надо формализовать |
-| P-07 | Base64: стандартный алфавит с padding, без пробелов; Unicode escapes — правила JSON с корректными surrogate pairs | REQ-12/13 требуют точного поведения для пограничных значений |
-| P-08 | Канонический экспорт: все идентификаторы в backticks, включая БД; без отступов и комментариев, явные столбцы, строгий режим, разделитель после каждого блока | Стабильная запись без изменения смысла; порядок таблиц/строк отдельно согласовать |
+| P-01 | Строгий UTF-8, BOM только как сигнатура в начале, LF/CRLF, запрет одиночного CR и замены повреждённых байтов | REQ-39 |
+| P-02 | Версия только на второй физической строке | REQ-40 |
+| P-03 | Вне литералов и quoted identifiers только SP/HT в предусмотренных грамматикой местах | REQ-41 |
+| P-04 | Bare identifier соответствует [A-Za-z_][A-Za-z0-9_$]*; остальные допустимые имена в backticks | REQ-42 |
+| P-05 | Каждый блок закрывается явно; EOF после заголовка, версии, комментария и завершающих SP/HT допустим вне незакрытого блока | REQ-43 |
+| P-06 | Определение структуры сохраняет активную таблицу, столбцы, порядок и режим | REQ-44 |
+| P-07 | Канонический Base64 и корректные Unicode surrogate pairs | REQ-45 |
+| P-08 | Все имена экспорта в backticks, явные столбцы, строгий режим, UTF-8 без BOM, LF и финальный LF | REQ-46 |
 
-До утверждения P эти правила служат проектом тестового профиля, а не поводом отвергать ранее допустимые файлы или менять требования. OQ-20 блокирует заморозку совместимости, но не подготовку документации и тестовых предложений.
+Строки и столбцы отсчитываются с 1. Столбцы считаются по кодовым точкам Unicode, табуляция считается одной точкой, начальный BOM исключается. Байтовое смещение хранится отдельно при необходимости. U+FEFF внутри допустимого литерала или quoted identifier сохраняется. Unicode-нормализация и обрезка содержимого запрещены. VS Code преобразует координаты в UTF-16 с отсчётом от нуля.
 
 ## 3. Лексические элементы
 
@@ -70,80 +72,111 @@ CBRF — человекочитаемый текстовый DSL для стру
 
 ## 5. Формальная грамматика документа
 
-Ниже — EBNF **предлагаемого полного профиля P-01—P-08 для внешней структуры**. Согласованные маркеры и смысл обязательны; конкретные пробелы, EOF и размещение версии требуют утверждения P. EBNF не является кодом реализации.
+Ниже EBNF внешней структуры по утверждённым решениям №39–50. Контекстные ограничения и корректность Unicode проверяются семантическим автоматом. DDL-узлы определены в docs/specification/ddl-profile.md.
 
 ```ebnf
-document       = [ BOM ], identifier, EOL, [ version-line ],
-                 { trivia | definition | selection | record }, [ EOF ] ;
-version-line   = H, "%CBRF", H1, "1.0", H, EOL ;
-trivia         = H, EOL | H, "#", { non-EOL }, ( EOL | EOF ) ;
-definition     = H, "@", H, identifier, H, EOL,
-                 { trivia }, structure-item,
-                 { trivia | structure-item }, terminator ;
+(* CardBoard Rockets Format 1.0, REQ-10..23 and REQ-39..50.
+   EBNF notation: [] optional, {} repetition, | alternative, comma concatenation.
+   ?... ? denotes a precisely described lexical set or assertion.
+   EOF asserts end of decoded input and consumes no character.
+   Strict UTF-8 decoding precedes this grammar. No replacement decoding.
+   DDL elements are defined by ddl-profile.md. *)
+document = [ BOM ], identifier, ( EOF | EOL, body ) ;
+body = [ version-line ], { item }, [ trailing-trivia ], EOF ;
+item = trivia | definition | selection | record ;
+version-line = H, "%CBRF", H1, "1.0", H, ( EOL | EOF ) ;
+trivia = H, EOL | H, "#", { non-EOL }, EOL ;
+trailing-trivia = H | H, "#", { non-EOL } ;
+definition = H, "@", H, identifier, H, EOL,
+             { trivia }, structure-item, { trivia | structure-item }, terminator ;
 structure-item = H, "|", H, ddl-element, H, EOL ;
-selection      = H, "|", H, identifier, H, "|", H,
-                 [ "?" | "+" ], H, EOL,
-                 { trivia }, column-choice,
-                 { trivia | column-choice }, terminator ;
-column-choice  = H, "|", H, ( identifier | "*" ), H, EOL ;
-record         = { trivia }, value-line,
-                 { trivia | value-line }, terminator ;
-value-line     = H, "!", H, ( string | "NULL" | "DEFAULT" ), H, EOL ;
-terminator     = H, "---", H, ( EOL | EOF ) ;
-identifier     = bare | quoted ;
-bare           = ( letter-ASCII | "_" ),
-                 { letter-ASCII | digit | "_" | "$" } ;
-quoted         = "`", quoted-unit, { quoted-unit }, "`" ;
-quoted-unit    = "``" | non-backtick-non-EOL ;
-string         = '"', { json-char | escape }, '"' ;
-escape         = "\\", ( '"' | "\\" | "/" | "b" | "f" | "n" | "r" | "t"
-                         | "u", hex, hex, hex, hex ) ;
-H              = { SP | HT } ;
-H1             = ( SP | HT ), H ;
-EOL            = LF | CRLF ;
+selection = H, "|", H, identifier, H, "|", H, [ "?" | "+" ], H, EOL,
+            { trivia }, column-choice, { trivia | column-choice }, terminator ;
+column-choice = H, "|", H, ( identifier | "*" ), H, EOL ;
+record = H, "!", H, value, H, EOL, { trivia | value-line }, terminator ;
+value-line = H, "!", H, value, H, EOL ;
+value = string | "NULL" | "DEFAULT" ;
+terminator = H, "---", H, ( EOL | EOF ) ;
+identifier = bare | quoted ;
+bare = ( ASCII-letter | "_" ), { ASCII-letter | digit | "_" | "$" } ;
+quoted = "`", quoted-unit, { quoted-unit }, "`" ;
+quoted-unit = "``" | quoted-character ;
+string = '"', { json-character | escape }, '"' ;
+escape = "\", ( '"' | "\" | "/" | "b" | "f" | "n" | "r" | "t"
+                  | "u", hex, hex, hex, hex ) ;
+H = { SP | HT } ;
+H1 = ( SP | HT ), H ;
+EOL = LF | CRLF ;
+BOM = ? U+FEFF at the beginning of the file only ? ;
+SP = ? U+0020 ? ;
+HT = ? U+0009 ? ;
+LF = ? U+000A ? ;
+CRLF = ? U+000D U+000A ? ;
+EOF = ? end of input, zero-width assertion ? ;
+ASCII-letter = ? U+0041..005A or U+0061..007A ? ;
+digit = ? U+0030..0039 ? ;
+hex = digit | "A" | "B" | "C" | "D" | "E" | "F"
+            | "a" | "b" | "c" | "d" | "e" | "f" ;
+non-EOL = ? Unicode scalar value except U+000D and U+000A ? ;
+quoted-character = ? MySQL-permitted identifier character except backtick, CR and LF ? ;
+json-character = ? Unicode scalar value except double quote, backslash and U+0000..001F ? ;
+ddl-element = ? a complete production from ddl-profile.md, not arbitrary SQL ? ;
+
+(* Context conditions, mandatory in addition to EBNF.
+  1. version-line may occur only on physical line 2. A later directive is an
+     error, including after comments/blank lines. A second directive is an error.
+     Unsupported version is rejected before parsing the document body.
+  2. A record requires a completed active selection. A definition preserves the
+     selection. A completed new selection replaces table, columns and mode.
+  3. Wildcard is the sole column-choice in its selection. Explicit duplicate
+     column identities are forbidden; identity rules follow MySQL metadata.
+  4. Each definition is unique by table identity. An unresolved server-dependent
+     identity remains a deferred check, never an assumed successful comparison.
+  5. Record cardinality equals explicit selected columns. Wildcard cardinality
+     requires sufficient definition or server metadata. NULL/DEFAULT each count.
+  6. Definitions, selections and records cannot nest. Every block needs '---'.
+     Trivia at EOF cannot terminate an unfinished block. Empty blocks are errors.
+  7. A high-surrogate Unicode escape must be immediately followed by a low-
+     surrogate escape. An isolated low surrogate is an error. No normalization.
+  8. Base64 is validated only when a binary column type is known. Decode and
+     encode back to canonical standard padded Base64 must reproduce the input.
+     Empty string is the empty binary value. URL-safe alphabet is forbidden.
+  9. Bare reserved DDL keywords requiring quoting use quoted identifiers.
+     Identifier length, legal MySQL characters and identity are semantic checks.
+ 10. U+FEFF within a valid literal/quoted name is content. Initial BOM contributes
+     no column. All positions count code points, one per tab, starting from 1.
+ 11. Canonical export has no BOM, uses LF and final LF, quotes every identifier,
+     has no indentation/comments, lists writable columns explicitly in schema
+     order, excludes generated columns, uses strict duplicate mode and terminators.
+     Ordering tables/records is a separate export policy. *)
 ```
 
 `json-char` исключает неэкранированные кавычку, backslash и управляющие U+0000—U+001F. `hex`, `digit`, SP, HT, LF, CRLF имеют обычные ASCII-значения. EOF — конец потока, не байт файла. `ddl-element` определяется ниже; его нельзя реализовать как «произвольная строка до EOL, передать MySQL».
 
 Грамматика требует семантического автомата: запись допустима только после завершённого выбора столбцов; `|*` — единственная строка списка; пустые выбор и запись запрещены. Значения не закрывают выбор: каждый следующий record относится к тому же выбору. Новый selection полностью заменяет список и режим. Повторные selection одной таблицы допустимы. Повторный definition той же таблицы запрещён даже при равенстве текста, с учётом правил идентичности MySQL.
 
-## 6. Определения структуры: обязательные категории и незакрытая грамматика
+## 6. Определения структуры и профиль этапа 02
 
 В блоке `@table` строки `|...` описывают столбцы или табличные ограничения. Точка с запятой и готовый CREATE TABLE в качестве самостоятельной команды не являются управляющими конструкциями CBRF. Парсер строит типизированную модель, адаптер генерирует DDL из неё.
 
 Обязательные категории REQ-22: стандартные типы, PRIMARY KEY, FOREIGN KEY, UNIQUE, NULL/NOT NULL, DEFAULT, AUTO_INCREMENT, составные ключи, индексы, именованные ограничения, CHECK, generated columns, ON DELETE/ON UPDATE, COMMENT.
 
-Структурная схема EBNF ниже — **предложение P-DDL**, подлежащее детализации OQ-10. Она фиксирует границы узлов, но не заявляет поддержку всех вариантов MySQL-выражений:
+Структурная схема EBNF ниже реализует утверждённое направление P-DDL (REQ-47), подлежащее детализации по REQ-48 на этапе 02. Ниже приведён обзор узлов. Полные productions, разрешённые выражения, атрибуты и нормализация находятся в docs/specification/ddl-profile.md:
 
-```ebnf
-ddl-element   = column-definition | primary-key | unique-key
-              | foreign-key | index-definition | check-definition ;
-column-definition = identifier, H1, mysql-type, { H1, column-attribute } ;
-column-attribute  = nullability | default-clause | auto-increment
-                  | inline-primary | inline-unique | comment-clause
-                  | generated-clause | column-check ;
-primary-key   = [ constraint-name ], "PRIMARY KEY", key-columns ;
-unique-key    = [ constraint-name ], "UNIQUE", [ index-name ], key-columns ;
-foreign-key   = [ constraint-name ], "FOREIGN KEY", key-columns,
-                "REFERENCES", identifier, key-columns, { referential-action } ;
-referential-action = ( "ON DELETE" | "ON UPDATE" ), approved-action ;
-index-definition = ( "INDEX" | "KEY" ), [ index-name ], key-columns ;
-check-definition = [ constraint-name ], "CHECK", "(", approved-expression, ")" ;
-constraint-name = "CONSTRAINT", H1, identifier, H1 ;
-key-columns   = "(", identifier, { ",", identifier }, ")" ;
-```
+Полная конечная EBNF элементов DDL, матрица типов и правила сравнения находятся в [DDL-профиле](docs/specification/ddl-profile.md). Это единый источник productions для `ddl-element` внешней грамматики.
 
-Пробелы/регистр DDL-ключевых слов, SQL-литералы DEFAULT/COMMENT, параметры типов, named indexes, prefix/functional indexes, выражения CHECK/generated/default, VIRTUAL/STORED, ENFORCED, actions FK и порядок атрибутов ещё требуют исчерпывающей грамматики. Литералы значений записей и литералы DDL — разные уровни; JSON-экранирование данных нельзя автоматически перенести в DDL. Неоднозначные случаи не должны исполняться как SQL.
+
+Пробелы, регистр ключевых слов, литералы DEFAULT/COMMENT, параметры типов, индексы, выражения, VIRTUAL/STORED, ENFORCED, действия FK и порядок атрибутов определены конечным базовым профилем docs/specification/ddl-profile.md. Функциональные индексы выходят за этот профиль. Литералы значений записей и литералы DDL — разные уровни; JSON-экранирование данных нельзя автоматически перенести в DDL. Неоднозначные случаи не должны исполняться как SQL.
 
 ### Матрица структурной совместимости
 
 | Группа | Статус CBRF 1.0 | Что уточнить до выпуска |
 |---|---|---|
 | Перечисленные выше категории REQ-22 | Обязательная целевая поддержка | Все разрешённые формы и семантическая нормализация |
-| Integer/DECIMAL/FLOAT/DOUBLE, CHAR/VARCHAR/TEXT, date/time, ENUM/SET, BIT/JSON | Кандидатная детализация «стандартных типов»; точная матрица открыта | Диапазоны, параметры, UNSIGNED, точность, время, charset/collation |
+| Integer/DECIMAL/FLOAT/DOUBLE, CHAR/VARCHAR/TEXT, date/time, ENUM/SET, BIT/JSON | Базовый профиль определён в ddl-profile.md | Диапазоны, параметры, UNSIGNED, точность, время, charset/collation |
 | BINARY/VARBINARY/BLOB-семейство | Явно согласованы REQ-12 | Границы, padding, точная Base64-валидация |
-| Spatial-типы, SRID, FULLTEXT/SPATIAL, partitioning, table options | Поддержка не подтверждена | Решение OQ-10, тесты 8.0/8.4; нельзя молча отбрасывать |
-| Charset/collation таблиц и столбцов, engine | Существенны для сохранности; синтаксис ещё открыт | Согласовать способ представления, не подменять значениями целевого сервера |
+| Spatial-типы, SRID, FULLTEXT/SPATIAL, partitioning, table options | Поддержка не подтверждена | За пределами базового профиля; тесты расширения на 8.0/8.4; нельзя молча отбрасывать |
+| Charset/collation таблиц и столбцов, engine | Существенны для сохранности; строки table options утверждены при REQ-48 | Использовать типизированные свойства DDL-профиля, не подменять значениями целевого сервера |
 | Views, routines, events, triggers, users/privileges, серверные настройки | Вне заявленного переноса структур таблиц и данных | Не включать в обещание полного backup; влияние существующих триггеров отдельно OQ-04/22 |
 | Произвольные SQL-команды и ALTER | Запрещены | Нет обхода через DDL-элемент |
 
@@ -154,10 +187,10 @@ key-columns   = "(", identifier, { ",", identifier }, ")" ;
 1. БД существует, сервер 8.0/8.4. Validate без сервера не может подтвердить эти условия.
 2. Для существующей таблицы сравнить семантически порядок/имена/типы столбцов, defaults, индексы и все поддержанные ограничения. Отличие — `TABLE_STRUCTURE_MISMATCH`; ALTER не выполнять.
 3. Один definition на таблицу; ошибка `DUPLICATE_TABLE_DEFINITION` содержит обе строки. Повторный selection допустим без наследования режима/списка.
-4. Выбор содержит непустой явный список либо единственный `|*`. Wildcard раскрывается по порядку метаданных, generated исключаются, AUTO_INCREMENT включается. Дубликаты имён столбцов в явном списке предлагается отклонять; это уточнение P-DDL для согласования.
+4. Выбор содержит непустой явный список либо единственный `|*`. Wildcard раскрывается по порядку метаданных, generated исключаются, AUTO_INCREMENT включается. Дубликаты имён столбцов в явном списке запрещены REQ-47. Автоматическое удаление повторов запрещено. Идентичность учитывает правила MySQL.
 5. Число значений равно числу выбранных столбцов, сопоставление позиционное. NULL/DEFAULT считаются значениями. Ошибка `VALUE_COUNT_MISMATCH` обнаруживается до изменения БД; для `*` нужен сервер или достаточное определение в файле.
 6. Генерируемые столбцы не доступны для записи; для явного выбора необходима проверка метаданных. Экспорт данных исключает их, экспорт структуры сохраняет выражения и свойства.
-7. Строки конвертируются по типу без тихого усечения и потери точности. Клиент не должен пропускать BIGINT/DECIMAL через небезопасное преобразование в Number. Точные настройки временных типов, JSON и BIT остаются OQ-21.
+7. Строки конвертируются по типу без тихого усечения и потери точности. Клиент не должен пропускать BIGINT/DECIMAL через небезопасное преобразование в Number. Представление временных типов, JSON и BIT определено REQ-51, точные обработчики и испытания выполняются по плану.
 8. План учитывает FK между таблицами и внутри таблицы, существующих родителей и исходный порядок строк там, где он не противоречит зависимостям. Невозможный импорт — `CIRCULAR_DEPENDENCY` с цепочкой; сам факт структурного цикла недостаточен. `FOREIGN_KEY_CHECKS=0` запрещён.
 
 ## 8. Дубликаты, транзакции и отмена
@@ -190,7 +223,7 @@ Import отменяется с подтверждением до начала CO
 
 Зависимости выбранных таблиц проверяются транзитивно. При отсутствии связанных таблиц пользователь выбирает добавить их, продолжить либо отменить. Самовольное добавление запрещено. Экспорт не меняет БД; публикует файл только после полного успеха. Для точной сохранности необходимы решения OQ-08/10/21; нельзя молча снижать точность.
 
-Дополнительный канонический стиль P-08 остаётся предложением. Побайтовая детерминированность строк без PK/при параллельных изменениях не согласована и не является гарантией версии 1.0. Семантическая сохранность обязательна для поддерживаемой области.
+Канонический стиль P-08 утверждён REQ-46. Экспорт заканчивается LF, столбцы следуют порядку структуры с исключением generated. Побайтовая детерминированность строк без PK/при параллельных изменениях не согласована и не является гарантией версии 1.0. Семантическая сохранность обязательна для поддерживаемой области.
 
 ## 11. Ошибки и диагностика
 
@@ -206,12 +239,13 @@ Import отменяется с подтверждением до начала CO
 | `INVALID_BASE64` | Невалидное бинарное значение |
 | `VALUE_COUNT_MISMATCH` | Число значений не равно числу выбранных столбцов |
 | `DUPLICATE_TABLE_DEFINITION` | Повторный definition |
+| `UNSUPPORTED_CBRF_VERSION` | Неподдерживаемая версия формата, до обработки тела |
 | `UNSUPPORTED_MYSQL_VERSION` | Неподдерживаемый сервер |
 | `CANCELLED` | Статус отменённой операции, не синтаксическая ошибка |
 
 ### Предлагаемый дополнительный каталог (не утверждён)
 
-`INVALID_ENCODING`, `SYNTAX_ERROR`, `INVALID_ESCAPE`, `UNTERMINATED_STRING`, `UNSUPPORTED_CBRF_VERSION`, `DUPLICATE_VERSION_DECLARATION`, `UNSUPPORTED_STRUCTURE_ELEMENT`, `TABLE_NOT_FOUND`, `COLUMN_NOT_FOUND`, `NON_TRANSACTIONAL_TABLE`, `DUPLICATE_KEY`, `AMBIGUOUS_DUPLICATE`, `VALUE_CONVERSION_ERROR`, `DEPENDENCY_NOT_FOUND`, `TLS_ERROR`, `RESOURCE_LIMIT`, `FILE_CHANGED`, `DATABASE_CHANGED`, `COMMIT_OUTCOME_UNKNOWN`.
+`INVALID_ENCODING`, `SYNTAX_ERROR`, `INVALID_ESCAPE`, `UNTERMINATED_STRING`, `DUPLICATE_VERSION_DECLARATION`, `UNSUPPORTED_STRUCTURE_ELEMENT`, `TABLE_NOT_FOUND`, `COLUMN_NOT_FOUND`, `NON_TRANSACTIONAL_TABLE`, `DUPLICATE_KEY`, `AMBIGUOUS_DUPLICATE`, `VALUE_CONVERSION_ERROR`, `DEPENDENCY_NOT_FOUND`, `TLS_ERROR`, `RESOURCE_LIMIT`, `FILE_CHANGED`, `DATABASE_CHANGED`, `COMMIT_OUTCOME_UNKNOWN`.
 
 Названия и приоритет нескольких диагностик должны быть согласованы до публичного API. Независимо от имени кода соответствующие ошибки запрещено скрывать. Не включать в диагностические сообщения пароли, ключи или значения записей.
 
@@ -322,4 +356,20 @@ Base64 декодируется только если attachment имеет би
 
 Поддерживаемая версия — 1.0; отсутствие версии трактуется как 1.0, экспорт всегда явный. Неподдерживаемая версия и повторная директива — ошибки, без угадывания режима. Синтаксис и коды ошибок не переводятся. Версия приложения не подменяет версию формата в файле.
 
-Будущая совместимость, расширения и игнорирование неизвестных конструкций не утверждены (OQ-19). До заморозки требуется утвердить P-профиль, P-DDL, матрицу типов и corpus корректных/некорректных файлов. Наличие этого документа не означает завершённую стандартизацию неоговорённых деталей; согласованные 38 решений при этом действуют полностью.
+REQ-49 закрепляет строгую политику версии 1.0. Неподдерживаемая версия вызывает UNSUPPORTED_CBRF_VERSION до обработки тела; неизвестные управляющие конструкции вызывают ошибку. Версия приложения независима. Направления P-01—P-08, P-DDL, OQ-10/19/20/21 согласованы решениями №39–51. Конечная матрица возможностей, DDL-грамматика, диагностики и corpus детализируются на этапе 02.
+
+## 14. Точный перенос значений и единый профиль
+
+Нормативные правила всех типов закреплены в TZ.md, REQ-51. BIGINT и DECIMAL обрабатываются точно, FLOAT/DOUBLE сериализуются с достаточной точностью для восстановления исходного значения. DATE/DATETIME сохраняют календарные поля и дробные секунды; TIMESTAMP читается и записывается в UTC с контролем MySQL-сессий. TIME сохраняет отрицательные длительности, значения более суток и дробную часть. JSON сохраняется семантически, включая точные числа, без гарантии исходного форматирования. BIT(M) записывается строкой из ровно M символов 0/1 с ведущими нулями, например !"00000101" для BIT(8). Бинарные типы сохраняются побайтно через строгий канонический Base64, включая пустую строку.
+
+Base64 требует стандартного алфавита, необходимого padding и нулевых дополняющих битов. URL-safe алфавит и пробелы запрещены. Zg== корректен, Zg и Zh== для бинарного столбца вызывают INVALID_BASE64. До получения типа проверка откладывается. Одиночные суррогаты запрещены.
+
+Строки сохраняют фактически возвращаемое MySQL содержимое без Unicode-нормализации, trim и смены регистра. NULL, пустая строка, строка NULL и DEFAULT различаются. Generated сохраняются в структуре с выражением и VIRTUAL/STORED, исключаются из вставки. Новые управляющие маркеры не вводятся.
+
+Единый профиль MySQL 8.0/8.4 по REQ-48 сохраняет все категории REQ-22. Для каждой конструкции на этапе 02 определяются синтаксис, параметры, внутренняя модель, валидация, генерация SQL, канонический экспорт, семантическое равенство, алиасы и тесты обеих веток. Значимое неподдерживаемое свойство вызывает ошибку экспорта структуры.
+
+Матрица грамматики по REQ-50 содержит ID, точные байты, результат, код и позицию ошибки, байтовое смещение при использовании, необходимость MySQL, ожидаемую модель и ссылку на требование. Правила нескольких диагностик требуют детализации на этапе 02. Проверяются сочетания BOM/CRLF, версия после комментария, Unicode, EOF и активный выбор. Документ только с именем БД либо именем и версией корректен без операций, в том числе без финального LF.
+
+## 15. Детализация этапа 02
+
+Внешняя грамматика хранится в [document-grammar.ebnf](docs/specification/document-grammar.ebnf), DDL и матрица совместимости — в [ddl-profile.md](docs/specification/ddl-profile.md), диагностические контракты — в [diagnostics.md](docs/specification/diagnostics.md). При уточнении этих артефактов сохраняются REQ-01—REQ-51. Проверяемый corpus находится в tests/fixtures/grammar. [Границы и трассировка](docs/specification/stage-02.md) определяют уровень фактической проверки.

@@ -1,0 +1,5 @@
+db
+@t
+|name VARCHAR(100) COMMENT 'Описание'
+|INDEX idx_name (name)
+---

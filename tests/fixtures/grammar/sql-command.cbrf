@@ -1,0 +1,4 @@
+db
+@t
+|DROP TABLE users
+---

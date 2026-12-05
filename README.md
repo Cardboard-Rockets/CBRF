@@ -70,11 +70,15 @@ docker run --rm --network none \
 | `npm ci`, `npm run check` | macOS 27.2.1 arm64                                          | Установка и все проверки прошли, 10/10 тестов              |
 | `npm ci`, `npm run check` | Debian 12 arm64 в Docker Desktop                            | Установка и все проверки прошли, 10/10 тестов              |
 | `npm ci`, `npm run check` | Debian 12 amd64 в Docker Desktop, эмуляция на Apple Silicon | Установка и все проверки прошли, 10/10 тестов              |
-| `npm ci`, `npm run check` | Windows Server 2025 x64                                     | Ожидает фактического запуска в Windows                     |
+| `npm ci`, `npm run check` | Windows Server 2025 x64                                     | GitHub Actions windows-2025: npm ci и check прошли         |
 | `npm run check:mysql`     | Docker Desktop, Linux arm64                                 | Серверы 8.0.46 и 8.4.13 ответили на контрольный SQL-запрос |
 | Gitleaks 8.30.0           | Docker Desktop, Linux arm64                                 | Совпадений в исходном дереве нет                           |
 | actionlint 1.7.12         | Docker Desktop                                              | Workflow прошёл статическую проверку                       |
 
-Проверки GitHub Actions ожидают запуска в GitHub. Для закрытия этапа 01 нужен результат обязательной проверки на Windows.
+GitHub Actions run 47486769793 для коммита eab8864 успешно проверил macos-15, windows-2025, ubuntu-24.04, MySQL 8.0/8.4 и секреты. Этап 01 завершён в объёме инфраструктуры. Решения №39–51 утверждены. Этап 02 ожидает отдельного поручения.
 
 Проектные источники — [ТЗ](TZ.md), [спецификация](CBRF_SPECIFICATION.md), [архитектура](ARCHITECTURE.md) и [план разработки](DEVELOPMENT_PLAN.md).
+
+## Этап 02
+
+Формальная грамматика, DDL-профиль, каталог диагностик и эталонный corpus описаны в [отчёте этапа](docs/specification/stage-02.md). `npm test` выполняет проверки целостности corpus вместе с регрессионными тестами инфраструктуры. Исполняемый parser предусмотрен этапом 03.

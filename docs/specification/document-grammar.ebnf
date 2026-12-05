@@ -1,0 +1,74 @@
+(* CardBoard Rockets Format 1.0, REQ-10..23 and REQ-39..50.
+   EBNF notation: [] optional, {} repetition, | alternative, comma concatenation.
+   ?... ? denotes a precisely described lexical set or assertion.
+   EOF asserts end of decoded input and consumes no character.
+   Strict UTF-8 decoding precedes this grammar. No replacement decoding.
+   DDL elements are defined by ddl-profile.md. *)
+document = [ BOM ], identifier, ( EOF | EOL, body ) ;
+body = [ version-line ], { item }, [ trailing-trivia ], EOF ;
+item = trivia | definition | selection | record ;
+version-line = H, "%CBRF", H1, "1.0", H, ( EOL | EOF ) ;
+trivia = H, EOL | H, "#", { non-EOL }, EOL ;
+trailing-trivia = H | H, "#", { non-EOL } ;
+definition = H, "@", H, identifier, H, EOL,
+             { trivia }, structure-item, { trivia | structure-item }, terminator ;
+structure-item = H, "|", H, ddl-element, H, EOL ;
+selection = H, "|", H, identifier, H, "|", H, [ "?" | "+" ], H, EOL,
+            { trivia }, column-choice, { trivia | column-choice }, terminator ;
+column-choice = H, "|", H, ( identifier | "*" ), H, EOL ;
+record = H, "!", H, value, H, EOL, { trivia | value-line }, terminator ;
+value-line = H, "!", H, value, H, EOL ;
+value = string | "NULL" | "DEFAULT" ;
+terminator = H, "---", H, ( EOL | EOF ) ;
+identifier = bare | quoted ;
+bare = ( ASCII-letter | "_" ), { ASCII-letter | digit | "_" | "$" } ;
+quoted = "`", quoted-unit, { quoted-unit }, "`" ;
+quoted-unit = "``" | quoted-character ;
+string = '"', { json-character | escape }, '"' ;
+escape = "\", ( '"' | "\" | "/" | "b" | "f" | "n" | "r" | "t"
+                  | "u", hex, hex, hex, hex ) ;
+H = { SP | HT } ;
+H1 = ( SP | HT ), H ;
+EOL = LF | CRLF ;
+BOM = ? U+FEFF at the beginning of the file only ? ;
+SP = ? U+0020 ? ;
+HT = ? U+0009 ? ;
+LF = ? U+000A ? ;
+CRLF = ? U+000D U+000A ? ;
+EOF = ? end of input, zero-width assertion ? ;
+ASCII-letter = ? U+0041..005A or U+0061..007A ? ;
+digit = ? U+0030..0039 ? ;
+hex = digit | "A" | "B" | "C" | "D" | "E" | "F"
+            | "a" | "b" | "c" | "d" | "e" | "f" ;
+non-EOL = ? Unicode scalar value except U+000D and U+000A ? ;
+quoted-character = ? MySQL-permitted identifier character except backtick, CR and LF ? ;
+json-character = ? Unicode scalar value except double quote, backslash and U+0000..001F ? ;
+ddl-element = ? a complete production from ddl-profile.md, not arbitrary SQL ? ;
+
+(* Context conditions, mandatory in addition to EBNF.
+  1. version-line may occur only on physical line 2. A later directive is an
+     error, including after comments/blank lines. A second directive is an error.
+     Unsupported version is rejected before parsing the document body.
+  2. A record requires a completed active selection. A definition preserves the
+     selection. A completed new selection replaces table, columns and mode.
+  3. Wildcard is the sole column-choice in its selection. Explicit duplicate
+     column identities are forbidden; identity rules follow MySQL metadata.
+  4. Each definition is unique by table identity. An unresolved server-dependent
+     identity remains a deferred check, never an assumed successful comparison.
+  5. Record cardinality equals explicit selected columns. Wildcard cardinality
+     requires sufficient definition or server metadata. NULL/DEFAULT each count.
+  6. Definitions, selections and records cannot nest. Every block needs '---'.
+     Trivia at EOF cannot terminate an unfinished block. Empty blocks are errors.
+  7. A high-surrogate Unicode escape must be immediately followed by a low-
+     surrogate escape. An isolated low surrogate is an error. No normalization.
+  8. Base64 is validated only when a binary column type is known. Decode and
+     encode back to canonical standard padded Base64 must reproduce the input.
+     Empty string is the empty binary value. URL-safe alphabet is forbidden.
+  9. Bare reserved DDL keywords requiring quoting use quoted identifiers.
+     Identifier length, legal MySQL characters and identity are semantic checks.
+ 10. U+FEFF within a valid literal/quoted name is content. Initial BOM contributes
+     no column. All positions count code points, one per tab, starting from 1.
+ 11. Canonical export has no BOM, uses LF and final LF, quotes every identifier,
+     has no indentation/comments, lists writable columns explicitly in schema
+     order, excludes generated columns, uses strict duplicate mode and terminators.
+     Ordering tables/records is a separate export policy. *)

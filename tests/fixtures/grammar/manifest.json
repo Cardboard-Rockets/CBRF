@@ -1,0 +1,1440 @@
+{
+  "schemaVersion": 1,
+  "stage": "02",
+  "parserExecuted": false,
+  "cases": [
+    {
+      "id": "header-only",
+      "file": "header-only.cbrf",
+      "sha256": "7bdc25d1694ef984782a16f6f1710c1c6bc83ba7a131b515baf532bea021d011",
+      "requirements": [43],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "database": "db",
+          "version": "1.0",
+          "blocks": []
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "header-version",
+      "file": "header-version.cbrf",
+      "sha256": "35c0c53d4ed1a55c25551613096af63c7986e8d7e465538e8bfedee65cedd0df",
+      "requirements": [40, 43],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "database": "db",
+          "version": "1.0",
+          "blocks": []
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "bom-crlf",
+      "file": "bom-crlf.cbrf",
+      "sha256": "2b46f0c1020b58db074189be567c0e7de56e8cd00697301585d49fd670944b06",
+      "requirements": [39, 40],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "database": "db",
+          "version": "1.0",
+          "blocks": []
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "trailing-comment",
+      "file": "trailing-comment.cbrf",
+      "sha256": "676f946afab6ebd4882040598d593099b7dd6d6a2f599a9627ddccb42327850b",
+      "requirements": [14, 43],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "database": "db",
+          "version": "1.0",
+          "blocks": []
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "trailing-whitespace",
+      "file": "trailing-whitespace.cbrf",
+      "sha256": "d93911ed849dbb1f35bfda457d904f0cb705bf8b7f12676f1c97a6b38633a532",
+      "requirements": [41, 43],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "database": "db",
+          "version": "1.0",
+          "blocks": []
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "string",
+      "file": "string.cbrf",
+      "sha256": "792171124db18b755d5fb4a64032763da47c78e71c24f8558b886ae121d66bf3",
+      "requirements": [10, 11, 13, 43, 45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "database": "db",
+          "version": "1.0",
+          "selection": {
+            "table": "users",
+            "columns": ["id"],
+            "mode": "strict"
+          },
+          "records": [
+            [
+              {
+                "kind": "string",
+                "value": "42"
+              }
+            ]
+          ]
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "null",
+      "file": "null.cbrf",
+      "sha256": "df5b8f9a70cb2f9e0ac1490cbc084eb70f678d191dbfaffbfb945ab7436e0da1",
+      "requirements": [10, 11, 13, 43, 45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "database": "db",
+          "version": "1.0",
+          "selection": {
+            "table": "users",
+            "columns": ["id"],
+            "mode": "strict"
+          },
+          "records": [
+            [
+              {
+                "kind": "null",
+                "value": null
+              }
+            ]
+          ]
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "default",
+      "file": "default.cbrf",
+      "sha256": "178a9a0733f5b1aabbf718e53ed7bc2231d31bb644872e69ca552651d2091e81",
+      "requirements": [10, 11, 13, 43, 45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "database": "db",
+          "version": "1.0",
+          "selection": {
+            "table": "users",
+            "columns": ["id"],
+            "mode": "strict"
+          },
+          "records": [
+            [
+              {
+                "kind": "default",
+                "value": null
+              }
+            ]
+          ]
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "empty",
+      "file": "empty.cbrf",
+      "sha256": "8fc79986c8cc4469cdd1198cebf377fc6807842b6e4b926e47dd0048af98a7aa",
+      "requirements": [10, 11, 13, 43, 45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "database": "db",
+          "version": "1.0",
+          "selection": {
+            "table": "users",
+            "columns": ["id"],
+            "mode": "strict"
+          },
+          "records": [
+            [
+              {
+                "kind": "string",
+                "value": ""
+              }
+            ]
+          ]
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "quoted-null",
+      "file": "quoted-null.cbrf",
+      "sha256": "59439f49d5ccce0b32b89f23cd18d7cd451a8900658a94941126057ce8f41efd",
+      "requirements": [10, 11, 13, 43, 45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "database": "db",
+          "version": "1.0",
+          "selection": {
+            "table": "users",
+            "columns": ["id"],
+            "mode": "strict"
+          },
+          "records": [
+            [
+              {
+                "kind": "string",
+                "value": "NULL"
+              }
+            ]
+          ]
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "emoji",
+      "file": "emoji.cbrf",
+      "sha256": "6b7d432611dfb65243b863cc662e4b2ed0846b4a09d8b160464700e7fc74a479",
+      "requirements": [10, 11, 13, 43, 45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "database": "db",
+          "version": "1.0",
+          "selection": {
+            "table": "users",
+            "columns": ["id"],
+            "mode": "strict"
+          },
+          "records": [
+            [
+              {
+                "kind": "string",
+                "value": "😀"
+              }
+            ]
+          ]
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "escapes",
+      "file": "escapes.cbrf",
+      "sha256": "c307a1ebcb4cc90bf6a43bf2aabeca92195fac58c9fca9b1d8dc16a03788516c",
+      "requirements": [10, 11, 13, 43, 45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "database": "db",
+          "version": "1.0",
+          "selection": {
+            "table": "users",
+            "columns": ["id"],
+            "mode": "strict"
+          },
+          "records": [
+            [
+              {
+                "kind": "string",
+                "value": "a\n\t\\\""
+              }
+            ]
+          ]
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "quoted-unicode",
+      "file": "quoted-unicode.cbrf",
+      "sha256": "c360368794b288ab3928d9fc298cbada3035a01e6fb2da12e08eb4ae0329bfac",
+      "requirements": [16, 42],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "database": "база",
+          "selection": {
+            "table": "таб`лица",
+            "columns": ["имя"],
+            "mode": "skip"
+          },
+          "records": [
+            [
+              {
+                "kind": "string",
+                "value": "Иван"
+              }
+            ]
+          ]
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "definition-retains-selection",
+      "file": "definition-retains-selection.cbrf",
+      "sha256": "49d154c594a1a66eab44aa6a400efaaa2ca7f3b30ade8c4dcedc3793c8cd7a31",
+      "requirements": [20, 44],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "selection": {
+            "table": "users",
+            "columns": ["id"],
+            "mode": "strict"
+          },
+          "definitions": [
+            {
+              "table": "audit",
+              "columns": [
+                {
+                  "name": "id",
+                  "type": "INT"
+                }
+              ]
+            }
+          ],
+          "records": [
+            [
+              {
+                "kind": "string",
+                "value": "1"
+              }
+            ],
+            [
+              {
+                "kind": "string",
+                "value": "2"
+              }
+            ]
+          ]
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "repeat-selection",
+      "file": "repeat-selection.cbrf",
+      "sha256": "d7b0bb054013272a1de924bf8daf035ff9372ffc5b6d165c98ac3c1143cc8683",
+      "requirements": [3, 20],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "selections": [
+            {
+              "table": "users",
+              "columns": ["id"],
+              "mode": "strict"
+            },
+            {
+              "table": "users",
+              "columns": ["name", "id"],
+              "mode": "update"
+            }
+          ],
+          "records": [
+            [
+              {
+                "kind": "string",
+                "value": "1"
+              }
+            ],
+            [
+              {
+                "kind": "string",
+                "value": "Ada"
+              },
+              {
+                "kind": "string",
+                "value": "2"
+              }
+            ]
+          ]
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "wildcard-unresolved",
+      "file": "wildcard-unresolved.cbrf",
+      "sha256": "f0777af8be8f67e516189b532d59f17a8324db9fca6d4f543e09770b0d5a6e70",
+      "requirements": [19, 24],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "selection": {
+            "table": "users",
+            "columns": "*",
+            "mode": "strict"
+          },
+          "deferredChecks": ["column-count", "column-types"]
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "comments-in-block",
+      "file": "comments-in-block.cbrf",
+      "sha256": "73e072895a036876363cf786786f644d61b694d54f279a110fbfa8017819750a",
+      "requirements": [14],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "selection": {
+            "table": "users",
+            "columns": ["id"],
+            "mode": "strict"
+          },
+          "records": [
+            [
+              {
+                "kind": "string",
+                "value": "#"
+              }
+            ]
+          ]
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "bad-utf8",
+      "file": "bad-utf8.cbrf",
+      "sha256": "d0e329b1bfeffdab6d2476e0053f201bea58b2ffd41377b4b4b5c5bb3392fe2d",
+      "requirements": [39],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_ENCODING",
+          "line": 2,
+          "column": 1,
+          "severity": "error",
+          "category": "encoding"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "single-cr",
+      "file": "single-cr.cbrf",
+      "sha256": "dd1f7b543d984c873c0ed6722764944d8c7a6a1b882fe8d7dce96fc3bf1c9bc4",
+      "requirements": [39],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_ENCODING",
+          "line": 1,
+          "column": 3,
+          "severity": "error",
+          "category": "encoding"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "late-version",
+      "file": "late-version.cbrf",
+      "sha256": "fcd7e1b55d371dfcd1142ebd969373f81e97d8c0ac72f2b53dbae8ecd998992b",
+      "requirements": [40],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "LATE_VERSION_DECLARATION",
+          "line": 3,
+          "column": 1,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "duplicate-version",
+      "file": "duplicate-version.cbrf",
+      "sha256": "b0f2440470d004f414f98c285a0a6cca0770ab41f81525b9f188644cf3496f44",
+      "requirements": [40],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "DUPLICATE_VERSION_DECLARATION",
+          "line": 3,
+          "column": 1,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "unsupported-version",
+      "file": "unsupported-version.cbrf",
+      "sha256": "8093c2cbac5c8355346584744e8a9deaa92dc6a2382b873f6fd9797a3728eb18",
+      "requirements": [49],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "UNSUPPORTED_CBRF_VERSION",
+          "line": 2,
+          "column": 7,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "bare-unicode",
+      "file": "bare-unicode.cbrf",
+      "sha256": "82ad6f7feacd5e33b4bf0623cda7b01f78ba4397304523e1c8b83d3fc5e15bc5",
+      "requirements": [42],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_IDENTIFIER",
+          "line": 1,
+          "column": 1,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "leading-space",
+      "file": "leading-space.cbrf",
+      "sha256": "65a63c5a6e91e7706876a21e5caa8f58305227fcfb01894dd385f1ceec7e49db",
+      "requirements": [41],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_IDENTIFIER",
+          "line": 1,
+          "column": 1,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "nbsp",
+      "file": "nbsp.cbrf",
+      "sha256": "7eda6131299443a5ebcf2b2dbf77711e2bc358894a0619ba6a1c1edbea3e2a80",
+      "requirements": [41],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_WHITESPACE",
+          "line": 2,
+          "column": 1,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "unclosed-record",
+      "file": "unclosed-record.cbrf",
+      "sha256": "52e93ef7444bfb210917ce6d21aad19dafb652a42b41aec998235fd27895e5e6",
+      "requirements": [43],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "UNTERMINATED_BLOCK",
+          "line": 5,
+          "column": 6,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "unknown-marker",
+      "file": "unknown-marker.cbrf",
+      "sha256": "edfca786cb72fceba3b1b07a9643c9fbb1d02f7b8c053a107fed826a8a4c5caa",
+      "requirements": [49],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "SYNTAX_ERROR",
+          "line": 2,
+          "column": 1,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "lone-high",
+      "file": "lone-high.cbrf",
+      "sha256": "892ca055f5d14c8f5b66c19e527748de1a86b61d069d0722daca5ad4bc9fa230",
+      "requirements": [45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_ESCAPE",
+          "line": 5,
+          "column": 3,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "lone-low",
+      "file": "lone-low.cbrf",
+      "sha256": "ea9bbb733f35e189be4ec9b8513e47c68eab2b9cf4c0807c31e8bc8b9e9c5875",
+      "requirements": [45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_ESCAPE",
+          "line": 5,
+          "column": 3,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "bad-escape",
+      "file": "bad-escape.cbrf",
+      "sha256": "664a66e458b0e016c2e5f14c323e7e3dfb84ad00f17a6347bf872404f9ebf541",
+      "requirements": [13],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_ESCAPE",
+          "line": 5,
+          "column": 3,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "lower-null",
+      "file": "lower-null.cbrf",
+      "sha256": "491435ff69e24a6af688f00f6fc050bb4ab6c9f4033483061e93803051b982e5",
+      "requirements": [11],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "SYNTAX_ERROR",
+          "line": 5,
+          "column": 2,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "mixed-wildcard",
+      "file": "mixed-wildcard.cbrf",
+      "sha256": "927037567685e9f814edbbeed725f90ea2458593fdf3e3f042635179d2cd2710",
+      "requirements": [19],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_COLUMN_SELECTION",
+          "line": 4,
+          "column": 1,
+          "severity": "error",
+          "category": "semantic"
+        }
+      },
+      "validationPhase": "offline-semantic"
+    },
+    {
+      "id": "repeat-column",
+      "file": "repeat-column.cbrf",
+      "sha256": "a2e49e90a5b10a7449479fa39e808b8bba761d6d0048cac2fd720d96ddf7949a",
+      "requirements": [47],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "DUPLICATE_COLUMN_SELECTION",
+          "line": 4,
+          "column": 2,
+          "severity": "error",
+          "category": "semantic"
+        }
+      },
+      "validationPhase": "offline-semantic"
+    },
+    {
+      "id": "count-mismatch",
+      "file": "count-mismatch.cbrf",
+      "sha256": "1ffdbd2aa9a17e4ea07c9fa9f4497b005f693656af1d4a2a986473f4f4a4df04",
+      "requirements": [18],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "VALUE_COUNT_MISMATCH",
+          "line": 7,
+          "column": 1,
+          "severity": "error",
+          "category": "semantic"
+        }
+      },
+      "validationPhase": "offline-semantic"
+    },
+    {
+      "id": "record-before-selection",
+      "file": "record-before-selection.cbrf",
+      "sha256": "602f8275391616683b1b6b8ea04e17017c076cd8b3648d32021237314a9a729f",
+      "requirements": [20],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "MISSING_SELECTION",
+          "line": 2,
+          "column": 1,
+          "severity": "error",
+          "category": "semantic"
+        }
+      },
+      "validationPhase": "offline-semantic"
+    },
+    {
+      "id": "nested-definition",
+      "file": "nested-definition.cbrf",
+      "sha256": "f553717dc609a84d22a4ac820e5aa26caad05c92b192f61b02f5beaa4b7617ca",
+      "requirements": [44],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "UNTERMINATED_BLOCK",
+          "line": 4,
+          "column": 1,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "inline-comment",
+      "file": "inline-comment.cbrf",
+      "sha256": "fb6f885994778da644e559c8b3383c0ecd96c268ce89b0a104cb116c815b5b1f",
+      "requirements": [14],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "SYNTAX_ERROR",
+          "line": 5,
+          "column": 6,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "sql-command",
+      "file": "sql-command.cbrf",
+      "sha256": "271f11f7720b0c993d0f8328d0ba93ecb5632bf43c341e8742255ca27f77e019",
+      "requirements": [4, 47],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "UNSUPPORTED_STRUCTURE_ELEMENT",
+          "line": 3,
+          "column": 2,
+          "severity": "error",
+          "category": "semantic"
+        }
+      },
+      "validationPhase": "offline-semantic"
+    },
+    {
+      "id": "unclosed-identifier",
+      "file": "unclosed-identifier.cbrf",
+      "sha256": "94dd069ecd3044db0428ea6b1064e0b5c694b2e2e222b8fbb7addc350626b37c",
+      "requirements": [42],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_IDENTIFIER",
+          "line": 2,
+          "column": 2,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "empty-selection",
+      "file": "empty-selection.cbrf",
+      "sha256": "5be484c72ed2df7b10068200645627be9867342bc8e26bd7629778049d500e58",
+      "requirements": [19],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_COLUMN_SELECTION",
+          "line": 3,
+          "column": 1,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "ddl-basic",
+      "file": "ddl-basic.cbrf",
+      "sha256": "03551a9737de152c2ade25c4ab7ba52fa6e509c131cd75271e6ed68533ddc1ce",
+      "requirements": [22, 47, 48],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "table": "t",
+          "column": "id",
+          "type": "INT",
+          "primaryKey": ["id"]
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "ddl-composite",
+      "file": "ddl-composite.cbrf",
+      "sha256": "900675d61fc51ebce85dc52aee005a15646d857202ce3d2ea4537ecd14fc5336",
+      "requirements": [22, 47, 48],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "table": "t",
+          "primaryKey": ["a", "b"],
+          "unique": {
+            "name": "uq",
+            "columns": ["b", "a"]
+          }
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "ddl-fk",
+      "file": "ddl-fk.cbrf",
+      "sha256": "d1b01242c8ad008a146dc466829f3a42ed2a900945217000249d04ad31f75256",
+      "requirements": [22, 47, 48],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "table": "child",
+          "foreignKey": {
+            "columns": ["id"],
+            "referencedTable": "parent",
+            "referencedColumns": ["id"],
+            "onDelete": "CASCADE",
+            "onUpdate": "RESTRICT"
+          }
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "ddl-generated",
+      "file": "ddl-generated.cbrf",
+      "sha256": "fde6cfe2291a230b76cb8a79e866e8f0d2f8cff64862028e11d086297a28f02d",
+      "requirements": [22, 47, 48, 51],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "table": "t",
+          "generated": {
+            "name": "total",
+            "expression": "price * qty",
+            "storage": "STORED"
+          },
+          "check": "price >= 0"
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "ddl-comment",
+      "file": "ddl-comment.cbrf",
+      "sha256": "21c9bcc9b65202373099b60737d1d8206325e5f6d6bcd10337e750d02ddaaee1",
+      "requirements": [22, 47, 48],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "table": "t",
+          "comment": "Описание",
+          "index": {
+            "name": "idx_name",
+            "columns": ["name"]
+          }
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "exact-bigint",
+      "file": "exact-bigint.cbrf",
+      "sha256": "2a47665a6885123206d6eae089bfb402819b4ab0a40c0356e9575bc80ad77512",
+      "requirements": [10, 51],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "recordValue": {
+            "kind": "string",
+            "value": "9223372036854775807"
+          }
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "bit-width",
+      "file": "bit-width.cbrf",
+      "sha256": "3520833fdccd49cb921390745d0749d68249ec66cdb075da37b0e2bee506ce35",
+      "requirements": [51],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "recordValue": {
+            "kind": "string",
+            "value": "00000101"
+          }
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "canonical",
+      "file": "canonical.cbrf",
+      "sha256": "ba057bec80de5fac43cff613d5c5b9998adc983432f08f04356a010e82985244",
+      "requirements": [46, 50],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "canonical": true,
+          "selection": {
+            "table": "users",
+            "columns": ["id"],
+            "mode": "strict"
+          }
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "base64-text",
+      "file": "base64-text.cbrf",
+      "sha256": "48354c5c583c4c2582d561c64410781b95ee9ef81ec314d14e7aaf8f55069943",
+      "requirements": [45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "recordValue": {
+            "kind": "string",
+            "value": "Zg"
+          }
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "base64-binary",
+      "file": "base64-binary.cbrf",
+      "sha256": "fbfe816fa5039420d47d75fa5b8a01fe16452b00823f0ac05ac86fd891d5f4a7",
+      "requirements": [12, 45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "recordValue": {
+            "kind": "string",
+            "value": "Zg=="
+          }
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "duplicate-definition",
+      "file": "duplicate-definition.cbrf",
+      "sha256": "611dc2eb3bbcee05db8615efc61075eb09e6be4bd82a332f15fd1d1efd4d6615",
+      "requirements": [21],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "DUPLICATE_TABLE_DEFINITION",
+          "line": 5,
+          "column": 2,
+          "severity": "error",
+          "category": "semantic",
+          "related": [
+            {
+              "line": 2,
+              "column": 2
+            }
+          ]
+        }
+      },
+      "validationPhase": "offline-semantic"
+    },
+    {
+      "id": "version-tab",
+      "file": "version-tab.cbrf",
+      "sha256": "bf02c96ebbc29533c30887ff7a59b09c336926f340811cd2ab3b8eccadb55724",
+      "requirements": [15, 17, 40, 41],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "database": "db",
+          "version": "1.0",
+          "blocks": []
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "spaced-markers",
+      "file": "spaced-markers.cbrf",
+      "sha256": "506a21e7b05ae58a5fc4d47ed1f450a70b00868530cef0656779b5ed0c11cba2",
+      "requirements": [17, 41],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "selection": {
+            "table": "users",
+            "columns": ["id"],
+            "mode": "skip"
+          },
+          "records": [
+            [
+              {
+                "kind": "string",
+                "value": "42"
+              }
+            ]
+          ]
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "emoji-error",
+      "file": "emoji-error.cbrf",
+      "sha256": "34aab7e2af17afc1e08725f4f77dd9dce75a90c79ebcd268ad510a648ea44b84",
+      "requirements": [39, 50],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "SYNTAX_ERROR",
+          "line": 5,
+          "column": 6,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "version-before-body",
+      "file": "version-before-body.cbrf",
+      "sha256": "09a7f8df5ec388fa5e38f2fddeeacd45e4f7c37486ac1042bca64f9a8faf6f70",
+      "requirements": [49, 50],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "UNSUPPORTED_CBRF_VERSION",
+          "line": 2,
+          "column": 7,
+          "severity": "error",
+          "category": "syntax"
+        }
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "base64-padding",
+      "file": "base64-padding.cbrf",
+      "sha256": "53aa1393a02b19a41734ab8e392ed6ef2fb3f5ee90bbd90a61f44a560ecc4e69",
+      "requirements": [12, 45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_BASE64",
+          "line": 8,
+          "column": 3,
+          "severity": "error",
+          "category": "semantic"
+        }
+      },
+      "validationPhase": "offline-semantic"
+    },
+    {
+      "id": "base64-pad-bits",
+      "file": "base64-pad-bits.cbrf",
+      "sha256": "55c4ba03278a55c1d3144eed9429dbe5359173110b8dc46441390c094a6f1509",
+      "requirements": [12, 45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_BASE64",
+          "line": 8,
+          "column": 3,
+          "severity": "error",
+          "category": "semantic"
+        }
+      },
+      "validationPhase": "offline-semantic"
+    },
+    {
+      "id": "base64-url",
+      "file": "base64-url.cbrf",
+      "sha256": "38e0de811f0a825044bd994954222c5a39f6e8976823178a022e6291b7bb5a45",
+      "requirements": [12, 45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_BASE64",
+          "line": 8,
+          "column": 3,
+          "severity": "error",
+          "category": "semantic"
+        }
+      },
+      "validationPhase": "offline-semantic"
+    },
+    {
+      "id": "base64-empty",
+      "file": "base64-empty.cbrf",
+      "sha256": "586ce67e1737320a8f68004b2f1eaa3c84c269c0405cfe733af8bf865a603bfe",
+      "requirements": [12, 45],
+      "requiresMySQL": false,
+      "expected": {
+        "status": "valid",
+        "model": {
+          "recordValue": {
+            "kind": "string",
+            "value": ""
+          }
+        },
+        "diagnostic": null
+      },
+      "validationPhase": "syntax"
+    },
+    {
+      "id": "all-escapes",
+      "file": "all-escapes.cbrf",
+      "sha256": "2ab6a7920a5a45cb27807dccb79715f9b8d3aa0d01168052a63e366cb389963f",
+      "requirements": [13, 45],
+      "requiresMySQL": false,
+      "validationPhase": "syntax",
+      "expected": {
+        "status": "valid",
+        "model": {
+          "recordValue": {
+            "kind": "string",
+            "value": "\r\b\f/A"
+          }
+        },
+        "diagnostic": null
+      }
+    },
+    {
+      "id": "literal-feff",
+      "file": "literal-feff.cbrf",
+      "sha256": "148764ab3b46bad49f78cdeb225ffd2a072feed719b392079f4c5434b58dc6a3",
+      "requirements": [39],
+      "requiresMySQL": false,
+      "validationPhase": "syntax",
+      "expected": {
+        "status": "valid",
+        "model": {
+          "recordValue": {
+            "kind": "string",
+            "value": "﻿"
+          }
+        },
+        "diagnostic": null
+      }
+    },
+    {
+      "id": "bare-dollar-underscore",
+      "file": "bare-dollar-underscore.cbrf",
+      "sha256": "a1c826476e8dd6d16c520e0c602574aceb20dfbae8a8093088ff2ffcd65a63e0",
+      "requirements": [42],
+      "requiresMySQL": false,
+      "validationPhase": "syntax",
+      "expected": {
+        "status": "valid",
+        "model": {
+          "selection": {
+            "table": "users$",
+            "columns": ["_id2"],
+            "mode": "strict"
+          }
+        },
+        "diagnostic": null
+      }
+    },
+    {
+      "id": "digit-name",
+      "file": "digit-name.cbrf",
+      "sha256": "32623dec9d9d89fd765051692b704e601ec8012b2b7eab2bf3ab8cec1541bc5a",
+      "requirements": [42],
+      "requiresMySQL": false,
+      "validationPhase": "syntax",
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_IDENTIFIER",
+          "line": 1,
+          "column": 1,
+          "severity": "error",
+          "category": "syntax"
+        }
+      }
+    },
+    {
+      "id": "unclosed-string",
+      "file": "unclosed-string.cbrf",
+      "sha256": "f41a1b7cb85c524cdcf0e40882322d459bcf530353ccb7927926081ba29fd6d1",
+      "requirements": [13],
+      "requiresMySQL": false,
+      "validationPhase": "syntax",
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "UNTERMINATED_STRING",
+          "line": 5,
+          "column": 7,
+          "severity": "error",
+          "category": "syntax"
+        }
+      }
+    },
+    {
+      "id": "raw-control",
+      "file": "raw-control.cbrf",
+      "sha256": "a455d0fbcb7544101d01d89868d6f1f4d9408ef462ce26b35aced712f071ba6b",
+      "requirements": [13],
+      "requiresMySQL": false,
+      "validationPhase": "syntax",
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "SYNTAX_ERROR",
+          "line": 5,
+          "column": 4,
+          "severity": "error",
+          "category": "syntax"
+        }
+      }
+    },
+    {
+      "id": "short-unicode",
+      "file": "short-unicode.cbrf",
+      "sha256": "8f7ed7e4fc95ce963018d9990f6fc10490c827ce42ee9015b1c2857d4144e7cf",
+      "requirements": [13, 45],
+      "requiresMySQL": false,
+      "validationPhase": "syntax",
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_ESCAPE",
+          "line": 5,
+          "column": 3,
+          "severity": "error",
+          "category": "syntax"
+        }
+      }
+    },
+    {
+      "id": "base64-space",
+      "file": "base64-space.cbrf",
+      "sha256": "f5af875a3c221f39c3b575dd253e3cef1f28ded9b57afe4f94a6f198c779d36d",
+      "requirements": [45],
+      "requiresMySQL": false,
+      "validationPhase": "offline-semantic",
+      "expected": {
+        "status": "invalid",
+        "model": null,
+        "diagnostic": {
+          "code": "INVALID_BASE64",
+          "line": 8,
+          "column": 3,
+          "severity": "error",
+          "category": "semantic"
+        }
+      }
+    },
+    {
+      "id": "table-options",
+      "file": "table-options.cbrf",
+      "sha256": "b275f648d51bd49c57d155be330666da7211777f7e41c003b903fd3e2067b349",
+      "requirements": [22, 48],
+      "requiresMySQL": false,
+      "validationPhase": "syntax",
+      "expected": {
+        "status": "valid",
+        "model": {
+          "table": "t",
+          "options": {
+            "engine": "InnoDB",
+            "charset": "utf8mb4",
+            "collation": "utf8mb4_0900_ai_ci"
+          }
+        },
+        "diagnostic": null
+      }
+    }
+  ]
+}

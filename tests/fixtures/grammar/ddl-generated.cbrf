@@ -1,0 +1,7 @@
+db
+@t
+|price DECIMAL(10,2)
+|qty INT DEFAULT 0
+|total DECIMAL(15,2) GENERATED ALWAYS AS (price * qty) STORED
+|CONSTRAINT positive CHECK (price >= 0)
+---

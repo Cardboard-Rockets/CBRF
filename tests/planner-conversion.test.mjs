@@ -4,6 +4,7 @@ import { MySQLAdapter, parseDdl } from "../packages/core/dist/index.js";
 const pos = { line: 1, column: 1, byteOffset: 0 },
   span = { start: pos, end: pos };
 it.each([
+  [3988, "ER_IMPOSSIBLE_STRING_CONVERSION", true],
   [3854, "ER_CANNOT_CONVERT_STRING", true],
   [1366, "ER_TRUNCATED_WRONG_VALUE_FOR_FIELD", true],
   [1044, "ER_DBACCESS_DENIED_ERROR", false],

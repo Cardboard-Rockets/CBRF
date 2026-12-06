@@ -245,7 +245,7 @@ export class MySQLAdapter {
         typeof error === "object" &&
         error !== null &&
         "errno" in error &&
-        [1264, 1265, 1292, 1300, 1366, 3854].includes(Number(error.errno))
+        [1264, 1265, 1292, 1300, 1366, 3854, 3988].includes(Number(error.errno))
       )
         throw failure("VALUE_CONVERSION_ERROR");
       throw failure("MYSQL_METADATA_ERROR");

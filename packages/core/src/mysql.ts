@@ -1,3 +1,6 @@
+import { dependencyCast, metadataDefinition } from "./dependency-mysql.js";
+import type { Definition } from "./parser.js";
+import type { DdlNode } from "./ddl.js";
 import mysql, {
   type Connection,
   type ConnectionOptions,
@@ -212,7 +215,11 @@ export class MySQLAdapter {
     signal?.addEventListener("abort", abort, { once: true });
     try {
       const [rows] = await Promise.race([
-        this.#connection.promise().execute<RowDataPacket[]>(sql, parameters),
+        sql === "SHOW WARNINGS"
+          ? this.#connection.promise().query<RowDataPacket[]>("SHOW WARNINGS")
+          : this.#connection
+              .promise()
+              .execute<RowDataPacket[]>(sql, parameters),
         cancelled,
       ]);
       if (signal?.aborted) throw failure("CANCELLED");
@@ -297,6 +304,202 @@ export class MySQLAdapter {
       partitions,
       createStatement: String(create[0]?.["Create Table"] ?? ""),
     };
+  }
+  #dependencyTables = new Map<string, TableMetadata | undefined>();
+  async dependencyDefinition(
+    name: string,
+    signal?: AbortSignal,
+  ): Promise<Definition | undefined> {
+    const metadata = await this.#dependencyTable(name, signal);
+    return metadata ? metadataDefinition(metadata) : undefined;
+  }
+  async #dependencyTable(
+    name: string,
+    signal?: AbortSignal,
+  ): Promise<TableMetadata | undefined> {
+    if (!this.#dependencyTables.has(name))
+      this.#dependencyTables.set(name, await this.table(name, signal));
+    return this.#dependencyTables.get(name);
+  }
+  async dependencyKey(
+    table: string,
+    columns: string[],
+    values: (string | null)[],
+    signal?: AbortSignal,
+    definition?: Definition,
+  ): Promise<string | null> {
+    if (values.some((v) => v === null)) return null;
+    if (!columns.length || columns.length !== values.length)
+      throw failure("UNSUPPORTED_STRUCTURE_ELEMENT");
+    const metadata = await this.#dependencyTable(table, signal);
+    const model = metadata ? metadataDefinition(metadata) : definition;
+    if (!model) throw failure("UNSUPPORTED_STRUCTURE_ELEMENT");
+    const defaults = (
+      await this.#rows(
+        "SELECT DEFAULT_CHARACTER_SET_NAME AS charset, DEFAULT_COLLATION_NAME AS collation FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME = BINARY ?",
+        [this.database],
+        signal,
+      )
+    )[0]!;
+    const parts: string[] = [],
+      parameters: string[] = [];
+    const option = (name: "charset" | "collation") =>
+      model.elements.find(
+        (e): e is Extract<DdlNode, { kind: "table-option" }> =>
+          e.kind === "table-option" && e.option === name,
+      )?.value;
+    for (let i = 0; i < columns.length; i++) {
+      const column = model.elements.find(
+        (e): e is Extract<DdlNode, { kind: "column" }> =>
+          e.kind === "column" &&
+          e.name.toLowerCase() === columns[i]!.toLowerCase(),
+      );
+      if (!column) throw failure("UNSUPPORTED_STRUCTURE_ELEMENT");
+      const type = column.type;
+      if (
+        [
+          "CHAR",
+          "VARCHAR",
+          "TINYTEXT",
+          "TEXT",
+          "MEDIUMTEXT",
+          "LONGTEXT",
+          "ENUM",
+          "SET",
+        ].includes(type.name)
+      ) {
+        const attribute = (name: "charset" | "collation") =>
+          column.attributes.find((a) => a.kind === name);
+        const ca = attribute("charset"),
+          co = attribute("collation");
+        const charset =
+          ca && "value" in ca
+            ? String(ca.value)
+            : (option("charset") ?? String(defaults.charset));
+        let collation =
+          co && "value" in co ? String(co.value) : option("collation");
+        if (!collation) {
+          collation =
+            charset === defaults.charset
+              ? String(defaults.collation)
+              : String(
+                  (
+                    await this.#rows(
+                      "SELECT DEFAULT_COLLATE_NAME AS collation FROM information_schema.CHARACTER_SETS WHERE CHARACTER_SET_NAME = ?",
+                      [charset],
+                      signal,
+                    )
+                  )[0]?.collation ?? "",
+                );
+        }
+        if (
+          !/^[a-zA-Z0-9_]+$/.test(charset) ||
+          !/^[a-zA-Z0-9_]+$/.test(collation)
+        )
+          throw failure("UNSUPPORTED_STRUCTURE_ELEMENT");
+        const settings = await this.#rows(
+          "SELECT PAD_ATTRIBUTE, CHARACTER_SET_NAME FROM information_schema.COLLATIONS WHERE COLLATION_NAME = ?",
+          [collation],
+          signal,
+        );
+        if (settings[0]?.CHARACTER_SET_NAME !== charset)
+          throw failure("UNSUPPORTED_STRUCTURE_ELEMENT");
+        const expression = `CONVERT(? USING ${charset}) COLLATE ${collation}`;
+        parts.push(
+          `HEX(WEIGHT_STRING(${settings[0]?.PAD_ATTRIBUTE === "PAD SPACE" ? `RTRIM(${expression})` : expression})) AS k${i}`,
+        );
+        parameters.push(values[i]!);
+      } else if (
+        [
+          "BINARY",
+          "VARBINARY",
+          "TINYBLOB",
+          "BLOB",
+          "MEDIUMBLOB",
+          "LONGBLOB",
+        ].includes(type.name)
+      ) {
+        const length = type.parameters[0];
+        if (length && !/^\d+$/.test(length))
+          throw failure("UNSUPPORTED_STRUCTURE_ELEMENT");
+        parts.push(
+          type.name === "BINARY"
+            ? `HEX(CAST(FROM_BASE64(?) AS BINARY(${length ?? "1"}))) AS k${i}`
+            : `HEX(FROM_BASE64(?)) AS k${i}`,
+        );
+        parameters.push(values[i]!);
+      } else {
+        const input = type.name === "BIT" ? "CONV(?,2,10)" : "?";
+        parts.push(
+          `CAST(CAST(${input} AS ${dependencyCast(type)}) AS CHAR) AS k${i}`,
+        );
+        parameters.push(values[i]!);
+      }
+    }
+    const row = (
+      await this.#rows(`SELECT ${parts.join(",")}`, parameters, signal)
+    )[0]!;
+    const warnings = await this.#rows("SHOW WARNINGS", [], signal);
+    if (warnings.some((row) => Number(row.Code) !== 1287))
+      throw failure("UNSUPPORTED_STRUCTURE_ELEMENT");
+    if (Object.values(row).some((v) => v === null))
+      throw failure("UNSUPPORTED_STRUCTURE_ELEMENT");
+    return JSON.stringify(parts.map((_, i) => String(row[`k${i}`])));
+  }
+  async parentExists(
+    table: string,
+    columns: string[],
+    values: (string | null)[],
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    if (values.some((v) => v === null)) return true;
+    const metadata = await this.#dependencyTable(table, signal);
+    if (!metadata) return false;
+    if (!columns.length || columns.length !== values.length)
+      throw failure("UNSUPPORTED_STRUCTURE_ELEMENT");
+    const predicates: string[] = [];
+    for (const name of columns) {
+      const column = metadata.columns.find(
+        (c) => String(c.COLUMN_NAME).toLowerCase() === name.toLowerCase(),
+      );
+      if (!column) throw failure("UNSUPPORTED_STRUCTURE_ELEMENT");
+      const type = String(column.DATA_TYPE).toLowerCase();
+      const model = metadataDefinition(metadata).elements.find(
+        (e): e is Extract<DdlNode, { kind: "column" }> =>
+          e.kind === "column" && e.name === column.COLUMN_NAME,
+      )!;
+      const parameter =
+        type === "binary"
+          ? `CAST(FROM_BASE64(?) AS BINARY(${model.type.parameters[0] ?? "1"}))`
+          : /binary|blob/.test(type)
+            ? "FROM_BASE64(?)"
+            : type === "bit"
+              ? "CAST(CONV(?,2,10) AS UNSIGNED)"
+              : [
+                    "char",
+                    "varchar",
+                    "tinytext",
+                    "text",
+                    "mediumtext",
+                    "longtext",
+                    "enum",
+                    "set",
+                  ].includes(type)
+                ? "?"
+                : `CAST(? AS ${dependencyCast(model.type)})`;
+      predicates.push(
+        `${quoteIdentifier(String(column.COLUMN_NAME))} = ${parameter}`,
+      );
+    }
+    return (
+      (
+        await this.#rows(
+          `SELECT 1 AS found FROM ${quoteIdentifier(this.database)}.${quoteIdentifier(metadata.name)} WHERE ${predicates.join(" AND ")} LIMIT 1`,
+          values as string[],
+          signal,
+        )
+      ).length > 0
+    );
   }
   async close(): Promise<void> {
     if (this.#closed) return;

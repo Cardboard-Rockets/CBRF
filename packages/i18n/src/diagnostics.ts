@@ -114,6 +114,19 @@ const diagnosticMessages: Readonly<
     ru: "Не удалось получить метаданные MySQL.",
     en: "Could not read MySQL metadata.",
   },
+  CIRCULAR_DEPENDENCY: {
+    ru: "Неразрешимый цикл зависимостей.",
+    en: "Unresolvable dependency cycle.",
+  },
+  DEPENDENCY_VALUE_UNKNOWN: {
+    ru: "Зависимость нельзя определить до записи.",
+    en: "Dependency cannot be resolved before writing.",
+  },
+  MISSING_PARENT_RECORD: {
+    ru: "Родительская запись отсутствует.",
+    en: "Parent record is missing.",
+  },
+  TABLE_NOT_FOUND: { ru: "Таблица не найдена.", en: "Table was not found." },
   CANCELLED: { ru: "Операция отменена.", en: "Operation cancelled." },
 });
 

@@ -39,7 +39,7 @@ export type DdlAttribute =
     };
 export type DdlDefault =
   | { kind: "null" }
-  | { kind: "number" | "string"; value: string }
+  | { kind: "number" | "string"; value: string; encoding?: "base64" }
   | { kind: "current-timestamp"; precision: string | null }
   | { kind: "expression"; expression: DdlExpression };
 export interface KeyPart {

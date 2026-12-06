@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import process from "node:process";
 import { after, before, test } from "node:test";
 import mysql from "mysql2/promise";
+import { analyzeDependencies } from "../packages/core/dist/dependency.js";
 import {
   MySQLAdapter,
   compareTable,
@@ -156,6 +157,13 @@ before(async () => {
   await admin.query("INSERT INTO parent(id) VALUES (1)");
   await admin.query(
     "INSERT INTO child(parent_id,qty,name) VALUES (1,2,'fixture')",
+  );
+  await admin.query(
+    "CREATE TABLE dep_nodes (id INT PRIMARY KEY, pid INT NULL, FOREIGN KEY (pid) REFERENCES dep_nodes(id)) ENGINE=InnoDB",
+  );
+  await admin.query("INSERT INTO dep_nodes VALUES (7,NULL)");
+  await admin.query(
+    "CREATE TABLE dep_words (name VARCHAR(30) PRIMARY KEY, parent VARCHAR(30) NULL, FOREIGN KEY(parent) REFERENCES dep_words(name)) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci",
   );
   adapter = await MySQLAdapter.connect(options);
 });
@@ -353,4 +361,82 @@ test("closed adapter cannot be used and repeated close is safe", async () => {
   await separate.close();
   await separate.close();
   await assert.rejects(separate.table("plain"));
+});
+
+test("dependency keys use real MySQL collation and exact numeric semantics", async () => {
+  const before = await snapshot();
+  const a = await adapter.dependencyKey("child", ["name"], ["ÉCOLE"]);
+  assert.equal(a, await adapter.dependencyKey("child", ["name"], ["ecole"]));
+  assert.notEqual(
+    a,
+    await adapter.dependencyKey("child", ["name"], ["ecole "]),
+  );
+  assert.equal(
+    await adapter.parentExists("child", ["name"], ["FIXTURE"]),
+    true,
+  );
+  assert.equal(await adapter.parentExists("parent", ["id"], ["1"]), true);
+  assert.equal(await adapter.parentExists("parent", ["id"], ["999"]), false);
+  assert.equal(
+    await adapter.dependencyKey("child", ["parent_id"], [null]),
+    null,
+  );
+  const d = await definition(
+    "@future\n|id DECIMAL(30,0)\n|label VARCHAR(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci\n---",
+  );
+  assert.equal(
+    await adapter.dependencyKey(
+      "future",
+      ["id"],
+      ["9007199254740993"],
+      undefined,
+      d,
+    ),
+    '["9007199254740993"]',
+  );
+  assert.equal(
+    await adapter.dependencyKey("future", ["label"], ["ÉCOLE "], undefined, d),
+    await adapter.dependencyKey("future", ["label"], ["ecole"], undefined, d),
+  );
+  assert.deepEqual(await snapshot(), before);
+});
+
+test("dependency analyzer uses actual existing parents and stable reverse order without writes", async () => {
+  const before = await snapshot();
+  const doc = await parseBytes(
+    database +
+      '\n|dep_nodes|\n|id\n|pid\n---\n!"9"\n!"8"\n---\n!"8"\n!"7"\n---\n',
+  );
+  let result;
+  try {
+    result = await analyzeDependencies(doc, adapter);
+    assert.equal(result.status, "ready");
+    const order = [];
+    for await (const row of result.records()) order.push(row.ordinal);
+    assert.deepEqual(order, [1, 0]);
+    assert.deepEqual(result.createOrder, []);
+    assert.deepEqual(await snapshot(), before);
+  } finally {
+    await result?.dispose();
+    await doc.dispose();
+  }
+});
+test("dependency analyzer resolves existing structural self-cycle with collation-equivalent keys and NULL root", async () => {
+  const before = await snapshot();
+  const doc = await parseBytes(
+    database +
+      '\n|dep_words|\n|name\n|parent\n---\n!"child"\n!"ecole"\n---\n!"ÉCOLE"\n!NULL\n---\n',
+  );
+  let result;
+  try {
+    result = await analyzeDependencies(doc, adapter);
+    assert.equal(result.status, "ready");
+    const order = [];
+    for await (const row of result.records()) order.push(row.ordinal);
+    assert.deepEqual(order, [1, 0]);
+    assert.deepEqual(await snapshot(), before);
+  } finally {
+    await result?.dispose();
+    await doc.dispose();
+  }
 });

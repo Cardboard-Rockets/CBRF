@@ -8,3 +8,5 @@ export * from "./validator.js";
 export * from "./mysql-schema.js";
 export * from "./mysql.js";
 export * from "./comparator.js";
+export * from "./dependency.js";
+export * from "./dependency-mysql.js";

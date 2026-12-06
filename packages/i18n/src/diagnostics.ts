@@ -90,6 +90,30 @@ const diagnosticMessages: Readonly<
     ru: "Значение не соответствует определению столбца.",
     en: "Value does not match the column definition.",
   },
+  DATABASE_NOT_FOUND: {
+    ru: "Целевая база данных отсутствует.",
+    en: "Target database does not exist.",
+  },
+  UNSUPPORTED_MYSQL_VERSION: {
+    ru: "Версия сервера MySQL не поддерживается.",
+    en: "Unsupported MySQL server version.",
+  },
+  TABLE_STRUCTURE_MISMATCH: {
+    ru: "Структуры таблиц различаются.",
+    en: "Table structures differ.",
+  },
+  TLS_ERROR: {
+    ru: "Защищённое подключение не установлено.",
+    en: "Secure connection could not be established.",
+  },
+  MYSQL_CONNECTION_ERROR: {
+    ru: "Подключение к MySQL не установлено.",
+    en: "MySQL connection could not be established.",
+  },
+  MYSQL_METADATA_ERROR: {
+    ru: "Не удалось получить метаданные MySQL.",
+    en: "Could not read MySQL metadata.",
+  },
   CANCELLED: { ru: "Операция отменена.", en: "Operation cancelled." },
 });
 

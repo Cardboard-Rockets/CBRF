@@ -72,12 +72,14 @@ async function checkMySQL(branch, image) {
       "create",
       "--name",
       container,
-      "--network",
-      "none",
+      "--publish",
+      "127.0.0.1::3306",
       "--tmpfs",
       "/var/lib/mysql",
       "--env",
       "MYSQL_ALLOW_EMPTY_PASSWORD=yes",
+      "--env",
+      "MYSQL_ROOT_HOST=%",
       "--env",
       `MYSQL_DATABASE=${database}`,
       image,
@@ -89,6 +91,69 @@ async function checkMySQL(branch, image) {
     if (!version.startsWith(`${branch}.`)) {
       throw new Error(`Expected MySQL ${branch}.x, got ${version}.`);
     }
+    const bindings = JSON.parse(
+      await docker([
+        "inspect",
+        "--format",
+        "{{json .NetworkSettings.Ports}}",
+        container,
+      ]),
+    );
+    const port = bindings["3306/tcp"]?.[0]?.HostPort;
+    if (!port) throw new Error("Isolated MySQL port was not published.");
+    const caOutput = await docker([
+      "exec",
+      container,
+      "cat",
+      "/var/lib/mysql/ca.pem",
+    ]);
+    const ca =
+      /-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----/.exec(
+        caOutput,
+      )?.[0];
+    if (!ca) throw new Error("Isolated MySQL CA was not readable.");
+    const subject = await docker([
+      "exec",
+      container,
+      "openssl",
+      "x509",
+      "-in",
+      "/var/lib/mysql/server-cert.pem",
+      "-noout",
+      "-subject",
+      "-nameopt",
+      "RFC2253",
+    ]);
+    const serverName = /(?:^|,)CN=([A-Za-z0-9_.-]+)/.exec(
+      subject.replace(/^subject=/, ""),
+    )?.[1];
+    if (!serverName)
+      throw new Error("Isolated MySQL certificate name was not found.");
+    const integration = await exec(
+      process.execPath,
+      ["--test", "tests/mysql.integration.mjs"],
+      {
+        timeout: 180_000,
+        windowsHide: true,
+        signal: stop.signal,
+        env: {
+          ...process.env,
+          CBRF_TEST_ISOLATED: "yes",
+          CBRF_TEST_PORT: port,
+          CBRF_TEST_BRANCH: branch,
+          CBRF_TEST_CA: ca,
+          CBRF_TEST_SERVER_NAME: serverName,
+        },
+      },
+    ).catch((error) => {
+      throw new Error(
+        ["Isolated integration test failed.", error.stdout]
+          .filter(Boolean)
+          .join("\n"),
+        { cause: error },
+      );
+    });
+    console.log(integration.stdout);
   } catch (error) {
     const reason = error.name === "AbortError" ? (error.cause ?? error) : error;
     const logs = await docker(["logs", "--tail", "20", container]).catch(
@@ -110,7 +175,9 @@ async function checkMySQL(branch, image) {
   }
   if (failure) throw failure;
   stop.signal.throwIfAborted();
-  console.log(`MySQL ${version} | ${database} | Unix socket`);
+  console.log(
+    `MySQL ${version} | isolated adapter/comparator integration passed`,
+  );
 }
 
 const requested = process.argv.slice(2);

@@ -1,0 +1,356 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import process from "node:process";
+import { after, before, test } from "node:test";
+import mysql from "mysql2/promise";
+import {
+  MySQLAdapter,
+  compareTable,
+  parseBytes,
+} from "../packages/core/dist/index.js";
+
+const database = "cbrf_stage1";
+assert.equal(
+  process.env.CBRF_TEST_ISOLATED,
+  "yes",
+  "Use npm run check:mysql to create an isolated container",
+);
+const host = "127.0.0.1";
+const port = Number(process.env.CBRF_TEST_PORT);
+assert.ok(Number.isInteger(port) && port > 0);
+const options = {
+  host,
+  port,
+  user: "root",
+  password: "",
+  database,
+  allowLocalPlaintext: true,
+};
+let admin;
+let adapter;
+const typeColumns = [
+  "c_tiny TINYINT UNSIGNED",
+  "c_small SMALLINT",
+  "c_medium MEDIUMINT",
+  "c_integer INTEGER",
+  "c_big BIGINT UNSIGNED",
+  "c_numeric NUMERIC(20,6)",
+  "c_float FLOAT",
+  "c_double DOUBLE PRECISION",
+  "c_char CHAR(12)",
+  "c_varchar VARCHAR(40)",
+  "c_tinytext TINYTEXT",
+  "c_text TEXT",
+  "c_mediumtext MEDIUMTEXT",
+  "c_longtext LONGTEXT",
+  "c_binary BINARY(8)",
+  "c_varbinary VARBINARY(32)",
+  "c_tinyblob TINYBLOB",
+  "c_blob BLOB",
+  "c_mediumblob MEDIUMBLOB",
+  "c_longblob LONGBLOB",
+  "c_date DATE",
+  "c_year YEAR",
+  "c_time TIME(6)",
+  "c_datetime DATETIME(6)",
+  "c_timestamp TIMESTAMP(6) NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)",
+  "c_enum ENUM('','A','B')",
+  "c_set SET('A','B')",
+  "c_bit BIT(8)",
+  "c_json JSON",
+];
+const literalColumns = [
+  "choice ENUM('it''s','back\\slash')",
+  "flags SET('it''s','back\\slash')",
+  "label VARCHAR(30) DEFAULT ('it''s')",
+  "input VARCHAR(30)",
+  "output VARCHAR(30) GENERATED ALWAYS AS ('it''s') STORED",
+  "virtual_output VARCHAR(30) GENERATED ALWAYS AS (input) VIRTUAL",
+  "CONSTRAINT chk_literal CHECK (input <> 'it''s')",
+];
+const structure = [
+  "@child",
+  "|id INTEGER NOT NULL AUTO_INCREMENT",
+  "|parent_id INT",
+  "|price DECIMAL(10,2) DEFAULT 1.25",
+  "|qty INT NOT NULL DEFAULT 0",
+  "|name VARCHAR(80) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT 'Описание'",
+  "|total DECIMAL(15,2) GENERATED ALWAYS AS (price * qty) STORED",
+  "|PRIMARY KEY (id)",
+  "|CONSTRAINT uq_child UNIQUE (parent_id,name)",
+  "|INDEX idx_name (name(12) DESC)",
+  "|CONSTRAINT fk_child FOREIGN KEY (parent_id) REFERENCES parent (id) ON DELETE SET NULL ON UPDATE CASCADE",
+  "|CONSTRAINT positive_qty CHECK (qty >= 0)",
+  "|ENGINE InnoDB",
+  "|CHARACTER SET utf8mb4",
+  "|COLLATE utf8mb4_0900_ai_ci",
+  "---",
+].join("\n");
+async function definition(text = structure) {
+  const parsed = await parseBytes(database + "\n" + text + "\n");
+  try {
+    return parsed.definitions[0];
+  } finally {
+    await parsed.dispose();
+  }
+}
+async function snapshot() {
+  const [tables] = await admin.query(
+    "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME",
+    [database],
+  );
+  const statements = [];
+  for (const { TABLE_NAME } of tables) {
+    const [ddl] = await admin.query("SHOW CREATE TABLE ??", [TABLE_NAME]);
+    const [rows] = await admin.query("SELECT COUNT(*) AS n FROM ??", [
+      TABLE_NAME,
+    ]);
+    const [data] = await admin.query("SELECT * FROM ??", [TABLE_NAME]);
+    const rowHash = createHash("sha256")
+      .update(JSON.stringify(data))
+      .digest("hex");
+    statements.push([ddl[0]["Create Table"], rows[0].n, rowHash]);
+  }
+  return createHash("sha256").update(JSON.stringify(statements)).digest("hex");
+}
+
+before(async () => {
+  admin = await mysql.createConnection({
+    host,
+    port,
+    user: "root",
+    password: "",
+    database,
+    multipleStatements: false,
+  });
+  const [selected] = await admin.query("SELECT DATABASE() AS db");
+  assert.equal(selected[0].db, database);
+  await admin.query(
+    "CREATE TABLE parent (id INT NOT NULL PRIMARY KEY) ENGINE=InnoDB",
+  );
+  await admin.query(
+    "CREATE TABLE child (id INT NOT NULL AUTO_INCREMENT, parent_id INT NULL, price DECIMAL(10,2) DEFAULT 1.25, qty INT NOT NULL DEFAULT 0, name VARCHAR(80) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci COMMENT 'Описание', total DECIMAL(15,2) GENERATED ALWAYS AS (price * qty) STORED, PRIMARY KEY (id), CONSTRAINT uq_child UNIQUE (parent_id,name), INDEX idx_name (name(12) DESC), CONSTRAINT fk_child FOREIGN KEY (parent_id) REFERENCES parent (id) ON DELETE SET NULL ON UPDATE CASCADE, CONSTRAINT positive_qty CHECK (qty >= 0)) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+  );
+  await admin.query(
+    "CREATE TABLE plain (id INTEGER, text_value VARCHAR(20)) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+  );
+  await admin.query(
+    "CREATE TABLE unsupported (id INT, body TEXT, FULLTEXT KEY fulltext_body (body)) ENGINE=InnoDB",
+  );
+  await admin.query(
+    "CREATE TABLE type_matrix (" +
+      typeColumns.join(",") +
+      ") ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+  );
+  await admin.query(
+    "CREATE TABLE literals (" +
+      literalColumns.join(",").replaceAll("\\", "\\\\") +
+      ") ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+  );
+  await admin.query(
+    "CREATE TABLE composite_keys (a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (a,b), CONSTRAINT uq_pair UNIQUE (b,a), CONSTRAINT fk_pair FOREIGN KEY (b,a) REFERENCES composite_keys (a,b) ON DELETE RESTRICT ON UPDATE CASCADE) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+  );
+  await admin.query(
+    "CREATE TABLE default_encodings (bits BIT(8) DEFAULT 5, fixed_value BINARY(4) DEFAULT 'A', variable_value VARBINARY(4) DEFAULT 'A') ENGINE=InnoDB",
+  );
+  await admin.query("INSERT INTO parent(id) VALUES (1)");
+  await admin.query(
+    "INSERT INTO child(parent_id,qty,name) VALUES (1,2,'fixture')",
+  );
+  adapter = await MySQLAdapter.connect(options);
+});
+after(async () => {
+  await adapter?.close();
+  await admin?.end();
+});
+
+test("real supported version and server settings", () => {
+  assert.ok(
+    adapter.server.version.startsWith(process.env.CBRF_TEST_BRANCH + "."),
+  );
+  assert.ok([0, 1, 2].includes(adapter.server.lowerCaseTableNames));
+  assert.equal(typeof adapter.server.sqlMode, "string");
+});
+test("real metadata covers the declared profile", async () => {
+  const metadata = await adapter.table("child");
+  assert.ok(metadata);
+  assert.equal(metadata.columns.length, 6);
+  assert.ok(metadata.indexes.some((row) => row.INDEX_NAME === "PRIMARY"));
+  assert.ok(
+    metadata.foreignKeys.some((row) => row.CONSTRAINT_NAME === "fk_child"),
+  );
+  assert.ok(
+    metadata.checks.some((row) => row.CONSTRAINT_NAME === "positive_qty"),
+  );
+  assert.equal(metadata.table.ENGINE, "InnoDB");
+  assert.equal(metadata.table.TABLE_COLLATION, "utf8mb4_0900_ai_ci");
+  assert.ok(
+    metadata.columns.some(
+      (row) =>
+        row.COLUMN_NAME === "total" && String(row.EXTRA).includes("GENERATED"),
+    ),
+  );
+});
+test("aliases, effective defaults and formatting compare semantically", async () => {
+  const parsed = await definition(
+    "@plain\n|id INT DEFAULT NULL\n|text_value VARCHAR(20) NULL\n|ENGINE InnoDB\n|CHARACTER SET utf8mb4\n|COLLATE utf8mb4_0900_ai_ci\n---",
+  );
+  assert.equal(
+    compareTable(parsed, await adapter.table("plain")).equivalent,
+    true,
+  );
+});
+test("composite named constraints, generated, check, prefix index and comments compare", async () => {
+  assert.equal(
+    compareTable(await definition(), await adapter.table("child")).equivalent,
+    true,
+  );
+});
+test("significant structural changes are detected without altering the schema", async () => {
+  const metadata = await adapter.table("child");
+  for (const changed of [
+    structure.replace("VARCHAR(80)", "VARCHAR(81)"),
+    structure.replace("DEFAULT 1.25", "DEFAULT 2.50"),
+    structure.replace("qty >= 0", "qty > 0"),
+    structure.replace("STORED", "VIRTUAL"),
+    structure.replace("Описание", "Другое"),
+    structure.replace("ON UPDATE CASCADE", "ON UPDATE RESTRICT"),
+    structure.replace("UNIQUE (parent_id,name)", "UNIQUE (name,parent_id)"),
+  ]) {
+    const result = compareTable(await definition(changed), metadata);
+    assert.equal(result.equivalent, false);
+    assert.equal(result.diagnostic?.code, "TABLE_STRUCTURE_MISMATCH");
+  }
+});
+test("all declared base type families compare against real metadata", async () => {
+  const parsed = await definition(
+    "@type_matrix\n" +
+      typeColumns.map((column) => "|" + column).join("\n") +
+      "\n|ENGINE InnoDB\n|CHARACTER SET utf8mb4\n|COLLATE utf8mb4_0900_ai_ci\n---",
+  );
+  const metadata = await adapter.table("type_matrix");
+  assert.equal(metadata.columns.length, typeColumns.length);
+  assert.equal(compareTable(parsed, metadata).equivalent, true);
+});
+test("DDL string literal quoting, backslashes and charset introducers preserve semantics", async () => {
+  const parsed = await definition(
+    "@literals\n" +
+      literalColumns.map((column) => "|" + column).join("\n") +
+      "\n|ENGINE InnoDB\n|CHARACTER SET utf8mb4\n|COLLATE utf8mb4_0900_ai_ci\n---",
+  );
+  const metadata = await adapter.table("literals");
+  assert.equal(compareTable(parsed, metadata).equivalent, true);
+});
+test("composite primary and foreign keys preserve member order and constraint names", async () => {
+  const parsed = await definition(
+    "@composite_keys\n|a INT NOT NULL\n|b INT NOT NULL\n|PRIMARY KEY (a,b)\n|CONSTRAINT uq_pair UNIQUE (b,a)\n|CONSTRAINT fk_pair FOREIGN KEY (b,a) REFERENCES composite_keys (a,b) ON DELETE RESTRICT ON UPDATE CASCADE\n|ENGINE InnoDB\n|CHARACTER SET utf8mb4\n|COLLATE utf8mb4_0900_ai_ci\n---",
+  );
+  assert.equal(
+    compareTable(parsed, await adapter.table("composite_keys")).equivalent,
+    true,
+  );
+});
+test("BIT and binary literal defaults compare by effective value", async () => {
+  const parsed = await definition(
+    "@default_encodings\n|bits BIT(8) DEFAULT 5\n|fixed_value BINARY(4) DEFAULT 'A'\n|variable_value VARBINARY(4) DEFAULT 'A'\n---",
+  );
+  const metadata = await adapter.table("default_encodings");
+  assert.equal(compareTable(parsed, metadata).equivalent, true);
+});
+test("column order is significant", async () => {
+  const changed = await definition(
+    "@plain\n|text_value VARCHAR(20)\n|id INT\n---",
+  );
+  assert.equal(
+    compareTable(changed, await adapter.table("plain")).equivalent,
+    false,
+  );
+});
+test("table case follows the actual server setting", async () => {
+  const metadata = await adapter.table("PLAIN");
+  if (adapter.server.lowerCaseTableNames === 0)
+    assert.equal(metadata, undefined);
+  else assert.ok(metadata);
+});
+test("missing database and nonexistent table have explicit outcomes", async () => {
+  await assert.rejects(
+    MySQLAdapter.connect({ ...options, database: "cbrf_missing_database" }),
+    (error) => error.diagnostic?.code === "DATABASE_NOT_FOUND",
+  );
+  assert.equal(await adapter.table("absent_table"), undefined);
+});
+test("identifier injection remains a lookup and makes no changes", async () => {
+  const before = await snapshot();
+  const attack = "child`; DROP TABLE parent; --";
+  try {
+    assert.equal(await adapter.table(attack), undefined);
+  } catch (error) {
+    assert.ok(error.diagnostic);
+  }
+  assert.equal(await snapshot(), before);
+});
+test("unsupported schema properties are reported", async () => {
+  try {
+    const metadata = await adapter.table("unsupported");
+    const result = compareTable(
+      await definition("@unsupported\n|id INT\n|body TEXT\n---"),
+      metadata,
+    );
+    assert.equal(result.equivalent, false);
+    assert.equal(result.diagnostic?.code, "UNSUPPORTED_STRUCTURE_ELEMENT");
+  } catch (error) {
+    assert.equal(error.diagnostic?.code, "UNSUPPORTED_STRUCTURE_ELEMENT");
+  }
+});
+test("metadata and comparator are read-only", async () => {
+  const before = await snapshot();
+  await adapter.table("child");
+  await adapter.table("plain");
+  compareTable(await definition(), await adapter.table("child"));
+  assert.equal(await snapshot(), before);
+});
+test("TLS rejection never downgrades to plaintext", async () => {
+  await assert.rejects(
+    MySQLAdapter.connect({ ...options, allowLocalPlaintext: false, tls: {} }),
+    (error) => error.diagnostic?.code === "TLS_ERROR",
+  );
+});
+test("trusted TLS and hostname verification use the real MySQL endpoint", async () => {
+  assert.ok(process.env.CBRF_TEST_CA && process.env.CBRF_TEST_SERVER_NAME);
+  const tls = {
+    ca: process.env.CBRF_TEST_CA,
+    serverName: process.env.CBRF_TEST_SERVER_NAME,
+  };
+  const secure = await MySQLAdapter.connect({
+    ...options,
+    allowLocalPlaintext: false,
+    tls,
+  });
+  try {
+    assert.ok(await secure.table("plain"));
+  } finally {
+    await secure.close();
+  }
+  await assert.rejects(
+    MySQLAdapter.connect({
+      ...options,
+      allowLocalPlaintext: false,
+      tls: { ...tls, serverName: "wrong.example.invalid" },
+    }),
+    (error) => error.diagnostic?.code === "TLS_ERROR",
+  );
+});
+test("cancelled connection does not acquire a usable resource", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    MySQLAdapter.connect(options, controller.signal),
+    (error) => error.diagnostic?.code === "CANCELLED",
+  );
+});
+test("closed adapter cannot be used and repeated close is safe", async () => {
+  const separate = await MySQLAdapter.connect(options);
+  await separate.close();
+  await separate.close();
+  await assert.rejects(separate.table("plain"));
+});

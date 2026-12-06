@@ -36,6 +36,13 @@
 | GENERATED_COLUMN_SELECTED | semantic | Вычисляемый столбец недоступен для вставки. | Generated column is not writable. |
 | VALUE_CONVERSION_ERROR | semantic | Значение не соответствует определению столбца. | Value does not match the column definition. |
 
+| DATABASE_NOT_FOUND | semantic | Целевая база данных отсутствует. | Target database does not exist. |
+| UNSUPPORTED_MYSQL_VERSION | semantic | Версия сервера MySQL не поддерживается. | Unsupported MySQL server version. |
+| TABLE_STRUCTURE_MISMATCH | semantic | Структуры таблиц различаются. | Table structures differ. |
+| TLS_ERROR | semantic | Защищённое подключение не установлено. | Secure connection could not be established. |
+| MYSQL_CONNECTION_ERROR | semantic | Подключение к MySQL не установлено. | MySQL connection could not be established. |
+| MYSQL_METADATA_ERROR | semantic | Не удалось получить метаданные MySQL. | Could not read MySQL metadata. |
+
 `INVALID_COLUMN_SELECTION` имеет категорию `syntax` при пустом списке и `semantic` при смешении wildcard с явными столбцами. Одиночный CR получает `INVALID_ENCODING`. `SYNTAX_ERROR` охватывает неизвестный маркер, inline-комментарий, ошибочное специальное значение ; новый блок до обязательного разделителя получает UNTERMINATED_BLOCK на новом маркере. Неподдерживаемая DDL-конструкция отличается от повреждённой грамматики DDL, для которой используется `SYNTAX_ERROR`.
 
 ## Приоритет и место ошибки

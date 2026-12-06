@@ -28,7 +28,7 @@ jobs:
       - run: npm run check
 
   mysql:
-    name: MySQL ${{ matrix.branch }} availability
+    name: MySQL ${{ matrix.branch }} integration
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -43,6 +43,8 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
+      - run: npm ci
+      - run: npm run build
       - run: npm run check:mysql -- ${{ matrix.branch }}
 
   secrets:

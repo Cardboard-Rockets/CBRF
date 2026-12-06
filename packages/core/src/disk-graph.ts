@@ -13,6 +13,11 @@ export class DependencyDisk {
   readonly directory: string;
   readonly db: DatabaseSync;
   #closed = false;
+  #appended = 0;
+  #edges = 0;
+  #checkpoint(): void {
+    this.db.exec("COMMIT; BEGIN");
+  }
   private constructor(directory: string, db: DatabaseSync) {
     this.directory = directory;
     this.db = db;
@@ -23,7 +28,7 @@ export class DependencyDisk {
     try {
       await chmod(directory, 0o700);
       db = new DatabaseSync(join(directory, "graph.sqlite"));
-      db.exec(`PRAGMA journal_mode=DELETE; PRAGMA synchronous=OFF; PRAGMA cache_size=-2048; PRAGMA temp_store=FILE;
+      db.exec(`PRAGMA journal_mode=DELETE; PRAGMA synchronous=OFF; PRAGMA cache_size=-2048; PRAGMA temp_store=FILE; PRAGMA cache_spill=ON;
         CREATE TABLE records(id INTEGER PRIMARY KEY, body TEXT NOT NULL, degree INTEGER NOT NULL DEFAULT 0, emitted INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE keys(table_name TEXT NOT NULL, columns_key TEXT NOT NULL, token TEXT NOT NULL, row_id INTEGER NOT NULL);
         CREATE INDEX key_lookup ON keys(table_name,columns_key,token,row_id);
@@ -33,7 +38,8 @@ export class DependencyDisk {
         CREATE INDEX child_edges ON edges(child,parent);
         CREATE TABLE ready(id INTEGER PRIMARY KEY);
         CREATE TABLE ordering(position INTEGER PRIMARY KEY, row_id INTEGER NOT NULL);
-        CREATE TABLE walk(id INTEGER PRIMARY KEY, position INTEGER NOT NULL);`);
+        CREATE TABLE walk(id INTEGER PRIMARY KEY, position INTEGER NOT NULL);
+        BEGIN;`);
       return new DependencyDisk(directory, db);
     } catch (error) {
       db?.close();
@@ -42,12 +48,14 @@ export class DependencyDisk {
     }
   }
   append(record: RecordEntry): void {
+    if (++this.#appended % 256 === 0) this.#checkpoint();
     this.db
       .prepare("INSERT INTO records(id,body) VALUES(?,?)")
       .run(record.ordinal, JSON.stringify(record));
   }
   edge(parent: number, child: number): void {
     if (parent === child) return;
+    if (++this.#edges % 256 === 0) this.#checkpoint();
     const r = this.db
       .prepare("INSERT OR IGNORE INTO edges VALUES(?,?)")
       .run(parent, child);
@@ -57,6 +65,7 @@ export class DependencyDisk {
         .run(child);
   }
   async sort(signal?: AbortSignal): Promise<number[] | undefined> {
+    this.#checkpoint();
     this.db.exec("INSERT INTO ready SELECT id FROM records WHERE degree=0");
     let position = 0;
     while (true) {
@@ -87,12 +96,18 @@ export class DependencyDisk {
           )
           .run(child);
       }
-      if (position % 256 === 0) await setImmediate();
+      if (position % 256 === 0) {
+        this.#checkpoint();
+        await setImmediate();
+      }
     }
     let row = this.db
       .prepare("SELECT id FROM records WHERE emitted=0 ORDER BY id LIMIT 1")
       .get();
-    if (!row) return undefined;
+    if (!row) {
+      this.#checkpoint();
+      return undefined;
+    }
     this.db.exec("DELETE FROM walk");
     // Following an un-emitted predecessor reaches a genuine cycle. Store the walk on disk.
     let step = 0;
@@ -111,6 +126,7 @@ export class DependencyDisk {
           .all(Number(seen.position))
           .map((x) => Number(x.id));
         if (step - Number(seen.position) <= 64) chain.push(id);
+        this.#checkpoint();
         return chain;
       }
       this.db.prepare("INSERT INTO walk VALUES(?,?)").run(id, step++);
@@ -119,7 +135,10 @@ export class DependencyDisk {
           "SELECT e.parent AS id FROM edges e JOIN records r ON r.id=e.parent WHERE e.child=? AND r.emitted=0 ORDER BY e.parent LIMIT 1",
         )
         .get(id);
-      if (step % 256 === 0) await setImmediate();
+      if (step % 256 === 0) {
+        this.#checkpoint();
+        await setImmediate();
+      }
     }
     throw new Error("Invalid private dependency graph");
   }

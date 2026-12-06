@@ -1,6 +1,8 @@
 # Этап 05 — MySQL и метаданные
 
-Реализация подготовлена, итоговый CI ожидается. `MySQLAdapter.connect(options, signal)` открывает mysql2-соединение без выбора другой БД и без создания объектов. Проверяются версия 8.0/8.4 и существование заданной БД. `table(name, signal)` возвращает TableMetadata либо undefined для отсутствующей таблицы; `close()` освобождает соединение. Произвольные запросы наружу не предоставляются.
+Этап завершён. [CI run 47610762866](https://github.com/Cardboard-Rockets/CBRF/actions/runs/47610762866), коммит c0fc83384d767acdbeb992ed110051966c3ba5c2, ветка stage-05-mysql-metadata: macos-15, windows-2025 и ubuntu-24.04 — по 531/531 тесту, реальные MySQL 8.0.46/8.4.13 — по 19/19, secret scan — success. Node.js 24.23.0, npm 11.21.3, mysql2 3.26.1. Закрыт scope REQ-1/2/16/22/33/37 этапа 05; запись данных и round-trip остаются этапам 08–10/20.
+
+`MySQLAdapter.connect(options, signal)` открывает mysql2-соединение без выбора другой БД и без создания объектов. Проверяются версия 8.0/8.4 и существование заданной БД. `table(name, signal)` возвращает TableMetadata либо undefined для отсутствующей таблицы; `close()` освобождает соединение. Произвольные запросы наружу не предоставляются.
 
 Метаданные собираются из INFORMATION_SCHEMA (TABLES, SCHEMATA, COLUMNS, STATISTICS, KEY_COLUMN_USAGE, REFERENTIAL_CONSTRAINTS, TABLE_CONSTRAINTS, CHECK_CONSTRAINTS, PARTITIONS), настройки — фиксированным SELECT, исходная структура — SHOW CREATE TABLE. Значения параметризованы, идентификаторы для SHOW экранируются отдельно. Получение структур read-only; сессия не исполняет пользовательский SQL. Серверные ошибки заменяются безопасными кодами без исходных SQL, паролей и записей.
 
@@ -11,3 +13,7 @@ TLS включён по умолчанию для всех подключени�
 Не поддержанные базовым профилем spatial, functional/invisible/fulltext indexes, partitioning, table comments и дополнительные table options не отбрасываются. Непредставимые многострочные DDL-литералы и неизвестные charset introducers отвергаются. Получение метаданных не обещает единый snapshot при конкурентном DDL; политика OQ-08/09 остаётся последующим этапам.
 
 `npm run check:mysql -- 8.0` и `-- 8.4` теперь запускают tests/mysql.integration.mjs через node:test в одноразовом контейнере с tmpfs и случайным портом только 127.0.0.1. Требуются npm ci и npm run build. Только тестовая инфраструктура создаёт синтетические таблицы и строки в собственном cbrf_stage1. Снимки DDL, количества и хешей данных проверяют отсутствие изменений от адаптера/comparator. CA тестового сервера публичный, приватные ключи из контейнера не извлекаются. GitHub Actions выполняет реальные интеграции обеих веток отдельно от unit-проверок трёх ОС.
+
+Локально на macOS arm64 выполнены сборки i18n/Core, `npx vitest run tests/mysql.test.mjs tests/comparator.test.mjs tests/diagnostics.test.mjs` (84/84), целевые ESLint/Prettier, actionlint, Gitleaks и `git diff --check`. Полный `npm run check` выполнялся только в CI. Исправлены нормализация MySQL dictionary escaping и эффективных BIT/binary DEFAULT, а также зависание отмены ожидающего запроса mysql2; последнее покрыто driver fault injection, не выдаётся за серверную проверку активного запроса.
+
+Техническая основа этапа 06 готова. Перед зависимыми сложными сценариями остаются решения OQ-05 (достижимые планы циклов без ALTER/отключения FK) и OQ-06 (неразрешимые до записи AUTO_INCREMENT/DEFAULT и дисковый граф). Этап 06 не начат.

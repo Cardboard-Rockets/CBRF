@@ -244,6 +244,14 @@ export class MySQLAdapter {
       signal?.removeEventListener("abort", abort);
     }
   }
+  async checkDatabase(signal?: AbortSignal): Promise<boolean> {
+    const rows = await this.#rows(
+      "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME = BINARY ?",
+      [this.database],
+      signal,
+    );
+    return rows.length === 1;
+  }
   async table(
     name: string,
     signal?: AbortSignal,
@@ -372,12 +380,22 @@ export class MySQLAdapter {
           column.attributes.find((a) => a.kind === name);
         const ca = attribute("charset"),
           co = attribute("collation");
-        const charset =
+        let charset =
           ca && "value" in ca
             ? String(ca.value)
             : (option("charset") ?? String(defaults.charset));
         let collation =
           co && "value" in co ? String(co.value) : option("collation");
+        if (collation && !ca && !option("charset"))
+          charset = String(
+            (
+              await this.#rows(
+                "SELECT CHARACTER_SET_NAME AS charset FROM information_schema.COLLATIONS WHERE COLLATION_NAME = ?",
+                [collation],
+                signal,
+              )
+            )[0]?.charset ?? "",
+          );
         if (!collation) {
           collation =
             charset === defaults.charset
@@ -445,6 +463,140 @@ export class MySQLAdapter {
     if (Object.values(row).some((v) => v === null))
       throw failure("UNSUPPORTED_STRUCTURE_ELEMENT");
     return JSON.stringify(parts.map((_, i) => String(row[`k${i}`])));
+  }
+  /** Read-only charset and ENUM/SET validation; literals remain bound parameters. */
+  async validatePlannedValue(
+    table: string,
+    name: string,
+    value: string,
+    definition: Definition,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const column = definition.elements.find(
+      (e): e is Extract<DdlNode, { kind: "column" }> =>
+        e.kind === "column" && e.name.toLowerCase() === name.toLowerCase(),
+    );
+    if (!column) throw failure("COLUMN_NOT_FOUND");
+    if (
+      ![
+        "CHAR",
+        "VARCHAR",
+        "TINYTEXT",
+        "TEXT",
+        "MEDIUMTEXT",
+        "LONGTEXT",
+        "ENUM",
+        "SET",
+      ].includes(column.type.name)
+    )
+      return true;
+    const metadata = await this.#dependencyTable(table, signal);
+    const actual = metadata?.columns.find(
+      (c) => String(c.COLUMN_NAME).toLowerCase() === name.toLowerCase(),
+    );
+    const attr = column.attributes.find((a) => a.kind === "charset");
+    const opt = definition.elements.find(
+      (e) => e.kind === "table-option" && e.option === "charset",
+    );
+    let charset = actual?.CHARACTER_SET_NAME
+      ? String(actual.CHARACTER_SET_NAME)
+      : attr && "value" in attr
+        ? String(attr.value)
+        : opt && "value" in opt
+          ? opt.value
+          : undefined;
+    if (!charset) {
+      const co = column.attributes.find((a) => a.kind === "collation");
+      const tableCo = definition.elements.find(
+        (e) => e.kind === "table-option" && e.option === "collation",
+      );
+      const collation =
+        co && "value" in co
+          ? String(co.value)
+          : tableCo && "value" in tableCo
+            ? tableCo.value
+            : undefined;
+      if (collation)
+        charset = String(
+          (
+            await this.#rows(
+              "SELECT CHARACTER_SET_NAME AS charset FROM information_schema.COLLATIONS WHERE COLLATION_NAME = ?",
+              [collation],
+              signal,
+            )
+          )[0]?.charset ?? "",
+        );
+    }
+    if (!charset)
+      charset = String(
+        (
+          await this.#rows(
+            "SELECT DEFAULT_CHARACTER_SET_NAME AS charset FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME = BINARY ?",
+            [this.database],
+            signal,
+          )
+        )[0]?.charset ?? "",
+      );
+    if (!/^[a-zA-Z0-9_]+$/.test(charset))
+      throw failure("UNSUPPORTED_STRUCTURE_ELEMENT");
+    const row = (
+      await this.#rows(
+        `SELECT HEX(CONVERT(CONVERT(? USING ${charset}) USING utf8mb4)) AS restored, OCTET_LENGTH(CONVERT(? USING ${charset})) AS bytes`,
+        [value, value],
+        signal,
+      )
+    )[0]!;
+    if (
+      (await this.#rows("SHOW WARNINGS", [], signal)).length ||
+      String(row.restored) !==
+        Buffer.from(value, "utf8").toString("hex").toUpperCase()
+    )
+      return false;
+    const limit: Record<string, number> = {
+      TINYTEXT: 255,
+      TEXT: 65535,
+      MEDIUMTEXT: 16777215,
+      LONGTEXT: 4294967295,
+    };
+    if (
+      limit[column.type.name] !== undefined &&
+      Number(row.bytes) > limit[column.type.name]!
+    )
+      return false;
+    if (column.type.name === "ENUM" || column.type.name === "SET") {
+      const parts =
+        column.type.name === "SET"
+          ? value === ""
+            ? []
+            : value.split(",")
+          : [value];
+      for (const part of parts) {
+        const token = await this.dependencyKey(
+          table,
+          [name],
+          [part],
+          signal,
+          definition,
+        );
+        let matched = false;
+        for (const member of column.type.parameters)
+          if (
+            token ===
+            (await this.dependencyKey(
+              table,
+              [name],
+              [member],
+              signal,
+              definition,
+            ))
+          ) {
+            matched = true;
+            break;
+          }
+        if (!matched) return false;
+      }
+    }
+    return true;
   }
   async parentExists(
     table: string,

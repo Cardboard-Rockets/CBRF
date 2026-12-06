@@ -127,6 +127,14 @@ const diagnosticMessages: Readonly<
     en: "Parent record is missing.",
   },
   TABLE_NOT_FOUND: { ru: "Таблица не найдена.", en: "Table was not found." },
+  INPUT_CHANGED: {
+    ru: "Входные данные изменились.",
+    en: "Input data changed.",
+  },
+  PLAN_RESOURCE_UNAVAILABLE: {
+    ru: "Ресурс плана недоступен.",
+    en: "Plan resource is unavailable.",
+  },
   CANCELLED: { ru: "Операция отменена.", en: "Operation cancelled." },
 });
 

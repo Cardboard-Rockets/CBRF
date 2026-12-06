@@ -10,3 +10,4 @@ export * from "./mysql.js";
 export * from "./comparator.js";
 export * from "./dependency.js";
 export * from "./dependency-mysql.js";
+export * from "./planner.js";

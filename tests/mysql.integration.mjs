@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createHash } from "node:crypto";
 import process from "node:process";
 import { after, before, test } from "node:test";
@@ -6,6 +9,7 @@ import mysql from "mysql2/promise";
 import { analyzeDependencies } from "../packages/core/dist/dependency.js";
 import {
   MySQLAdapter,
+  planImportFile,
   compareTable,
   parseBytes,
 } from "../packages/core/dist/index.js";
@@ -439,4 +443,77 @@ test("dependency analyzer resolves existing structural self-cycle with collation
     await result?.dispose();
     await doc.dispose();
   }
+});
+
+test("import planner resolves server wildcard, preserves modes and detects source changes without writes", async () => {
+  const before = await snapshot();
+  const directory = await mkdtemp(join(tmpdir(), "cbrf-plan-integration-"));
+  const path = join(directory, "input.cbrf");
+  let plan;
+  try {
+    await writeFile(
+      path,
+      database +
+        '\n|plain|\n|*\n---\n!"8"\n!"text"\n---\n|plain|?\n|text_value\n---\n!"BASE64 is text"\n---\n',
+    );
+    plan = await planImportFile(path, adapter);
+    assert.equal(plan.status, "ready");
+    const rows = [];
+    for await (const row of plan.records()) rows.push(row);
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows[0].selection.columns, ["id", "text_value"]);
+    assert.equal(rows[1].selection.mode, "skip");
+    assert.equal((await plan.checkFreshness()).status, "current");
+    assert.deepEqual(await snapshot(), before);
+    await writeFile(path, "changed");
+    assert.equal((await plan.checkFreshness()).status, "source-changed");
+  } finally {
+    await plan?.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+test("import planner separates missing DDL from reordered DML without writes", async () => {
+  const before = await snapshot();
+  const directory = await mkdtemp(join(tmpdir(), "cbrf-plan-integration-"));
+  const path = join(directory, "input.cbrf");
+  let plan;
+  try {
+    await writeFile(
+      path,
+      database +
+        '\n@planned_new\n|id INT PRIMARY KEY\n---\n|planned_new|\n|*\n---\n!"1"\n---\n|dep_nodes|\n|id\n|pid\n---\n!"9"\n!"8"\n---\n!"8"\n!"7"\n---\n',
+    );
+    plan = await planImportFile(path, adapter);
+    assert.equal(plan.status, "ready");
+    assert.deepEqual(plan.createOrder, ["planned_new"]);
+    assert.ok(plan.warnings.length > 0);
+    const order = [];
+    for await (const row of plan.records()) order.push(row.ordinal);
+    assert.deepEqual(order, [0, 2, 1]);
+    assert.equal(await adapter.table("planned_new"), undefined);
+    assert.deepEqual(await snapshot(), before);
+  } finally {
+    await plan?.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("planner server conversion checks categorical collation and charset loss read-only", async () => {
+  const before = await snapshot();
+  const d = await definition(
+    "@future_values\n|label ENUM('A','B') CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci\n|legacy VARCHAR(20) CHARACTER SET latin1\n---",
+  );
+  assert.equal(
+    await adapter.validatePlannedValue("future_values", "label", "a", d),
+    true,
+  );
+  assert.equal(
+    await adapter.validatePlannedValue("future_values", "label", "C", d),
+    false,
+  );
+  assert.equal(
+    await adapter.validatePlannedValue("future_values", "legacy", "😀", d),
+    false,
+  );
+  assert.deepEqual(await snapshot(), before);
 });

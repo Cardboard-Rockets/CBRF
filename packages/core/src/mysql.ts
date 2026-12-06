@@ -200,6 +200,7 @@ export class MySQLAdapter {
     sql: string,
     parameters: string[],
     signal?: AbortSignal,
+    conversion = false,
   ): Promise<MetadataRow[]> {
     if (this.#closed) throw failure("MYSQL_CONNECTION_ERROR");
     if (signal?.aborted) throw failure("CANCELLED");
@@ -239,6 +240,14 @@ export class MySQLAdapter {
     } catch (error) {
       if (signal?.aborted) throw failure("CANCELLED");
       if (error instanceof CbrfError) throw error;
+      if (
+        conversion &&
+        typeof error === "object" &&
+        error !== null &&
+        "errno" in error &&
+        [1264, 1265, 1292, 1300, 1366, 3854].includes(Number(error.errno))
+      )
+        throw failure("VALUE_CONVERSION_ERROR");
       throw failure("MYSQL_METADATA_ERROR");
     } finally {
       signal?.removeEventListener("abort", abort);
@@ -539,13 +548,24 @@ export class MySQLAdapter {
       );
     if (!/^[a-zA-Z0-9_]+$/.test(charset))
       throw failure("UNSUPPORTED_STRUCTURE_ELEMENT");
-    const row = (
-      await this.#rows(
-        `SELECT HEX(CONVERT(CONVERT(? USING ${charset}) USING utf8mb4)) AS restored, OCTET_LENGTH(CONVERT(? USING ${charset})) AS bytes`,
-        [value, value],
-        signal,
+    let row: MetadataRow;
+    try {
+      row = (
+        await this.#rows(
+          `SELECT HEX(CONVERT(CONVERT(? USING ${charset}) USING utf8mb4)) AS restored, OCTET_LENGTH(CONVERT(? USING ${charset})) AS bytes`,
+          [value, value],
+          signal,
+          true,
+        )
+      )[0]!;
+    } catch (error) {
+      if (
+        error instanceof CbrfError &&
+        error.diagnostic.code === "VALUE_CONVERSION_ERROR"
       )
-    )[0]!;
+        return false;
+      throw error;
+    }
     if (
       (await this.#rows("SHOW WARNINGS", [], signal)).length ||
       String(row.restored) !==

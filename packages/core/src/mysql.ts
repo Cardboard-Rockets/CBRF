@@ -203,6 +203,15 @@ export class MySQLAdapter {
       throw failure(config.ssl ? "TLS_ERROR" : "MYSQL_CONNECTION_ERROR");
     }
   }
+  async listDatabases(signal?: AbortSignal): Promise<string[]> {
+    const rows = await this.#rows(
+      "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA ORDER BY SCHEMA_NAME",
+      [],
+      signal,
+    );
+    return rows.map(({ SCHEMA_NAME }) => String(SCHEMA_NAME));
+  }
+
   static async openExportSession(
     options: MySQLOptions,
     signal?: AbortSignal,

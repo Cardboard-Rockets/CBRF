@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { clearTimeout, setTimeout } from "node:timers";
@@ -14,6 +14,7 @@ import {
   validateDocument,
   writeOperationLog,
 } from "@cbrf-local/core";
+import { resolveToolsPanel } from "./tools-panel.mjs";
 import { formatDiagnostic } from "@cbrf-local/i18n";
 
 const kinds = new Set([
@@ -90,7 +91,11 @@ export function activate(context) {
       text: text.slice(0, 100000),
       status: report.status,
     });
-    if (report.status !== "success" && report.status !== "needs-server") {
+    if (
+      !send &&
+      report.status !== "success" &&
+      report.status !== "needs-server"
+    ) {
       const first = report.diagnostics[0];
       if (first)
         void vscode.window.showWarningMessage(
@@ -290,9 +295,13 @@ export function activate(context) {
     }
   }
 
-  async function savedFile(uri, doc) {
+  async function savedFile(uri, doc, send) {
+    const warn = (text) =>
+      send
+        ? send({ type: "notice", text })
+        : void vscode.window.showWarningMessage(text);
     if (!canRead(uri)) {
-      void vscode.window.showWarningMessage(
+      warn(
         tr(
           "Open a local .cbrf file first.",
           "Сначала открой локальный файл .cbrf.",
@@ -308,7 +317,7 @@ export function activate(context) {
         )
       )?.isDirty
     ) {
-      void vscode.window.showWarningMessage(
+      warn(
         tr(
           "Save the .cbrf file before using it with MySQL.",
           "Сохрани файл .cbrf перед операцией с MySQL.",
@@ -321,19 +330,33 @@ export function activate(context) {
 
   async function withOperation(title, send, fn) {
     if (active) {
-      void vscode.window.showInformationMessage(
-        tr(
-          "Another CBRF operation is still running.",
-          "Другая операция CBRF ещё выполняется.",
-        ),
+      const text = tr(
+        "Another CBRF operation is still running.",
+        "Другая операция CBRF ещё выполняется.",
       );
+      if (send) send({ type: "notice", text });
+      else void vscode.window.showInformationMessage(text);
       return;
     }
     const controller = new AbortController();
     const current = { controller, canCancel: true };
     active = current;
     send?.({ type: "busy", canCancel: true });
+    const perform = (notify) =>
+      fn({
+        signal: controller.signal,
+        journal,
+        onProgress: (item) => {
+          current.canCancel = item.canCancel;
+          const text = `${item.phase} · ${item.processed}`;
+          notify(text, item.canCancel);
+        },
+      });
     try {
+      if (send)
+        return await perform((text, canCancel) =>
+          send({ type: "progress", text, canCancel }),
+        );
       return await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
@@ -345,20 +368,7 @@ export function activate(context) {
             if (current.canCancel) controller.abort();
           });
           try {
-            return await fn({
-              signal: controller.signal,
-              journal,
-              onProgress: (item) => {
-                current.canCancel = item.canCancel;
-                const line = `${item.phase} · ${item.processed}`;
-                progress.report({ message: line });
-                send?.({
-                  type: "progress",
-                  text: line,
-                  canCancel: item.canCancel,
-                });
-              },
-            });
+            return await perform((message) => progress.report({ message }));
           } finally {
             cancellation.dispose();
           }
@@ -371,7 +381,7 @@ export function activate(context) {
   }
 
   async function validate(uri, doc, send) {
-    if (!canRead(uri)) return savedFile(uri, doc);
+    if (!canRead(uri)) return savedFile(uri, doc, send);
     if (doc?.isDirty) {
       await updateDiagnostics(doc);
       const note = tr(
@@ -379,7 +389,7 @@ export function activate(context) {
         "Проверен несохранённый текст. Для отчёта сохрани файл.",
       );
       send?.({ type: "report", text: note, status: "buffer" });
-      void vscode.window.showInformationMessage(note);
+      if (!send) void vscode.window.showInformationMessage(note);
       return;
     }
     return withOperation("CBRF Validate", send, async (opts) => {
@@ -390,9 +400,9 @@ export function activate(context) {
     });
   }
 
-  async function importAction(uri, doc, send, execute) {
-    if (!trusted() || !(await savedFile(uri, doc))) return;
-    const target = await connected();
+  async function importAction(uri, doc, send, execute, panelUi) {
+    if (!trusted() || !(await savedFile(uri, doc, send))) return;
+    const target = panelUi?.target ?? (await connected());
     if (!target) return;
     return withOperation("CBRF MySQL", send, async (opts) => {
       const file = uri.fsPath;
@@ -407,24 +417,27 @@ export function activate(context) {
       if (!execute || review.status !== "success" || opts.signal.aborted)
         return;
       const title = tr("Import into MySQL", "Импортировать в MySQL");
-      const answer = await vscode.window.showWarningMessage(
-        tr(
-          `Import ${review.counts.planned} planned records into ${target.name} / ${target.config.database}?`,
-          `Импортировать ${review.counts.planned} записей в ${target.name} / ${target.config.database}?`,
-        ),
-        {
-          modal: true,
-          detail: tr(
-            "Newly created tables can remain if row changes are rolled back.",
-            "После отката изменений строк созданные таблицы могут остаться.",
-          ),
-        },
-        title,
+      const question = tr(
+        `Import ${review.counts.planned} planned records into ${target.name} / ${target.config.database}?`,
+        `Импортировать ${review.counts.planned} записей в ${target.name} / ${target.config.database}?`,
       );
+      const detail = tr(
+        "Newly created tables can remain if row changes are rolled back.",
+        "После отката изменений строк созданные таблицы могут остаться.",
+      );
+      const answer = panelUi
+        ? (await panelUi.confirm(question, title, detail, opts.signal))
+          ? title
+          : undefined
+        : await vscode.window.showWarningMessage(
+            question,
+            { modal: true, detail },
+            title,
+          );
       if (
         answer !== title ||
         opts.signal.aborted ||
-        !(await savedFile(uri, doc))
+        !(await savedFile(uri, doc, send))
       )
         return;
       showReport(
@@ -443,7 +456,7 @@ export function activate(context) {
     });
   }
 
-  async function confirmFile(uri) {
+  async function confirmFile(uri, panelUi) {
     try {
       await stat(uri.fsPath);
     } catch (error) {
@@ -451,47 +464,50 @@ export function activate(context) {
       throw error;
     }
     const replace = tr("Replace file", "Заменить файл");
+    const question = tr(
+      "Replace the existing destination file?",
+      "Заменить существующий файл?",
+    );
+    if (panelUi)
+      return (await panelUi.confirm(question, replace)) ? true : null;
     const result = await vscode.window.showWarningMessage(
-      tr(
-        "Replace the existing destination file?",
-        "Заменить существующий файл?",
-      ),
+      question,
       { modal: true },
       replace,
     );
     return result === replace ? true : null;
   }
 
-  async function exportAction(send) {
+  async function exportAction(send, panelUi) {
     if (!trusted()) return;
-    const target = await connected();
+    const target = panelUi?.target ?? (await connected());
     if (!target) return;
-    const mode = await selectOne(tr("Export mode", "Режим экспорта"), [
+    const pick = panelUi?.pick ?? selectOne;
+    const mode = await pick(tr("Export mode", "Режим экспорта"), [
       { label: tr("Structure and data", "Структура и данные"), id: "both" },
       { label: tr("Structure only", "Только структура"), id: "structure" },
       { label: tr("Data only", "Только данные"), id: "data" },
     ]);
     if (!mode) return;
-    const scope = await selectOne(
-      tr("Tables to export", "Таблицы для экспорта"),
-      [
-        {
-          label: tr("All visible base tables", "Все видимые базовые таблицы"),
-          id: "all",
-        },
-        { label: tr("Choose tables", "Выбрать таблицы"), id: "selected" },
-      ],
-    );
+    const scope = await pick(tr("Tables to export", "Таблицы для экспорта"), [
+      {
+        label: tr("All visible base tables", "Все видимые базовые таблицы"),
+        id: "all",
+      },
+      { label: tr("Choose tables", "Выбрать таблицы"), id: "selected" },
+    ]);
     if (!scope) return;
     let tables;
     if (scope.id === "selected") {
       const viewer = await MySQLExportSession.connect(target.config);
       try {
         const names = await viewer.listTables();
-        tables = await vscode.window.showQuickPick(names, {
-          canPickMany: true,
-          title: tr("Choose tables", "Выбери таблицы"),
-        });
+        tables = panelUi
+          ? await panelUi.pickMany(tr("Choose tables", "Выбери таблицы"), names)
+          : await vscode.window.showQuickPick(names, {
+              canPickMany: true,
+              title: tr("Choose tables", "Выбери таблицы"),
+            });
       } finally {
         await viewer.close();
       }
@@ -502,8 +518,8 @@ export function activate(context) {
       title: tr("Save CBRF export", "Сохранить экспорт CBRF"),
     });
     if (!canRead(uri)) return;
-    const overwrite = await confirmFile(uri);
-    if (overwrite === null) return;
+    const overwrite = await confirmFile(uri, panelUi);
+    if (overwrite === null || panelUi?.isClosed()) return;
     return withOperation("CBRF Export", send, async (opts) => {
       const request = {
         operation: "export",
@@ -513,7 +529,7 @@ export function activate(context) {
       };
       let report = await runOperation(request, opts);
       if (report.status === "needs-dependency-choice" && !opts.signal.aborted) {
-        const choice = await selectOne(
+        const choice = await pick(
           tr("Related tables are not selected", "Связанные таблицы не выбраны"),
           [
             {
@@ -526,8 +542,9 @@ export function activate(context) {
               value: "exclude",
             },
           ],
+          opts.signal,
         );
-        if (!choice) return showReport(report, send);
+        if (!choice || opts.signal.aborted) return showReport(report, send);
         report = await runOperation(
           {
             ...request,
@@ -540,8 +557,13 @@ export function activate(context) {
     });
   }
 
-  async function saveReport() {
-    if (!lastReport) {
+  async function saveReport(panelUi) {
+    const report = lastReport;
+    if (!report) {
+      if (panelUi)
+        return panelUi.notice(
+          tr("No CBRF report yet.", "Отчётов CBRF пока нет."),
+        );
       void vscode.window.showInformationMessage(
         tr("No CBRF report yet.", "Отчётов CBRF пока нет."),
       );
@@ -551,26 +573,26 @@ export function activate(context) {
       filters: { Log: ["log"] },
     });
     if (uri?.scheme !== "file") return;
-    const overwrite = await confirmFile(uri);
-    if (overwrite !== null)
-      await writeOperationLog(uri.fsPath, lastReport, {
+    const overwrite = await confirmFile(uri, panelUi);
+    if (overwrite !== null && !panelUi?.isClosed())
+      await writeOperationLog(uri.fsPath, report, {
         locale: locale(),
         overwrite,
       });
   }
 
-  async function dispatch(action, uri, doc, send) {
+  async function dispatch(action, uri, doc, send, panelUi) {
     try {
       if (action === "validate") await validate(uri, doc, send);
       else if (action === "dryRun" || action === "import")
-        await importAction(uri, doc, send, action === "import");
-      else if (action === "export") await exportAction(send);
+        await importAction(uri, doc, send, action === "import", panelUi);
+      else if (action === "export") await exportAction(send, panelUi);
       else if (action === "profiles") await manageProfiles();
-      else if (action === "saveReport") await saveReport();
+      else if (action === "saveReport") await saveReport(panelUi);
     } catch (error) {
       const message = silentError(error);
       send?.({ type: "report", text: message, status: "failed" });
-      void vscode.window.showErrorMessage(message);
+      if (!panelUi) void vscode.window.showErrorMessage(message);
     }
   }
 
@@ -600,71 +622,43 @@ export function activate(context) {
     );
   }
 
-  const media = vscode.Uri.joinPath(context.extensionUri, "media");
   const provider = {
     resolveCustomTextEditor(document, panel) {
-      panel.webview.options = {
-        enableScripts: true,
-        localResourceRoots: [media],
-      };
-      const nonce = randomBytes(18).toString("base64");
-      const script = panel.webview.asWebviewUri(
-        vscode.Uri.joinPath(media, "panel.js"),
-      );
-      const style = panel.webview.asWebviewUri(
-        vscode.Uri.joinPath(media, "panel.css"),
-      );
-      const buttons = [
-        ["validate", tr("Validate", "Проверить")],
-        ["dryRun", tr("Dry Run", "Пробный импорт")],
-        ["import", tr("Import", "Импортировать")],
-        ["export", tr("Export", "Экспортировать")],
-        ["profiles", tr("Profiles", "Профили")],
-        ["saveReport", tr("Save report", "Сохранить отчёт")],
-      ];
-      panel.webview.html = `<!doctype html><html lang="${locale()}"><head><meta charset="utf-8">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src ${panel.webview.cspSource};">
-        <link rel="stylesheet" href="${style}"></head><body><main>
-        <h1>CBRF</h1><p>${tr("Import and export data between a CBRF file and MySQL.", "Импорт и экспорт между файлом CBRF и MySQL.")}</p>
-        <section aria-label="Actions">${buttons.map(([action, label]) => `<button data-action="${action}">${label}</button>`).join("")}</section>
-        <button id="cancel" hidden>${tr("Cancel", "Отмена")}</button><p id="status" role="status"></p>
-        <pre id="report" hidden></pre></main><script nonce="${nonce}" src="${script}"></script></body></html>`;
-      const send = (payload) => {
-        void panel.webview.postMessage(payload);
-      };
-      const listener = panel.webview.onDidReceiveMessage((message) => {
-        if (
-          !message ||
-          typeof message !== "object" ||
-          Object.keys(message).length !== 1
-        )
-          return;
-        if (message.action === "ready") {
-          readyPanels.add(panel);
-          return;
-        }
-        if (message.action === "cancel") {
-          if (active?.canCancel && active.owner === panel)
+      resolveToolsPanel({
+        panel,
+        media: vscode.Uri.joinPath(context.extensionUri, "media"),
+        profiles,
+        tr,
+        locale,
+        silentError,
+        ready: () => readyPanels.add(panel),
+        dispose: () => {
+          readyPanels.delete(panel);
+          if (active?.owner === panel && active.canCancel)
             active.controller.abort();
-          return;
-        }
-        if (!kinds.has(message.action)) return;
-        void dispatch(message.action, document.uri, document, (payload) => {
-          if (payload.type === "busy" && active) active.owner = panel;
-          send(payload);
-        });
-      });
-      panel.onDidDispose(() => {
-        readyPanels.delete(panel);
-        listener.dispose();
-        if (active?.owner === panel && active.canCancel)
-          active.controller.abort();
+        },
+        cancel: () => {
+          if (active?.owner === panel && active.canCancel)
+            active.controller.abort();
+        },
+        run: (action, send, ui) =>
+          dispatch(
+            action,
+            document.uri,
+            document,
+            (payload) => {
+              if (payload.type === "busy" && active) active.owner = panel;
+              send(payload);
+            },
+            ui,
+          ),
       });
     },
   };
   context.subscriptions.push(
     vscode.window.registerCustomEditorProvider("cbrf.tools", provider, {
       supportsMultipleEditorsPerDocument: true,
+      webviewOptions: { retainContextWhenHidden: true },
     }),
   );
 

@@ -196,6 +196,13 @@ test("real supported version and server settings", () => {
   assert.ok([0, 1, 2].includes(adapter.server.lowerCaseTableNames));
   assert.equal(typeof adapter.server.sqlMode, "string");
 });
+test("schema picker lists databases visible to the authenticated user", async () => {
+  const names = await adapter.listDatabases();
+  assert.ok(names.includes("information_schema"));
+  assert.ok(names.includes(adapter.database));
+  assert.equal(names.length, new Set(names).size);
+});
+
 test("real metadata covers the declared profile", async () => {
   const metadata = await adapter.table("child");
   assert.ok(metadata);

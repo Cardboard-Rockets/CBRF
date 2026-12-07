@@ -1,0 +1,15 @@
+``demo`
+%CBRF 1.0
+@`users`
+|id INT NOT NULL
+|name VARCHAR(80) NOT NULL
+|PRIMARY KEY (id)
+---
+|`users`|
+|`id`
+|`name`
+---
+!"1"
+!"Анна"
+---
+`

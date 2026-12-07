@@ -1,6 +1,0 @@
-src/**
-build.mjs
-**/node_modules/**
-**/*.map
-**/*.vsix
-test/**

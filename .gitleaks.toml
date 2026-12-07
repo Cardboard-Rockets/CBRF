@@ -1,8 +1,0 @@
-[extend]
-useDefault = true
-
-[[allowlists]]
-description = "Generated files and tool output"
-paths = [
-  '''(^|/)(node_modules|dist|coverage|\.context-shears)(/|$)''',
-]

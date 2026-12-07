@@ -1,7 +1,0 @@
-db
-@t
-|a INT
-|b INT
-|PRIMARY KEY (a,b)
-|UNIQUE uq (b,a)
----

@@ -23,6 +23,8 @@
     "test": "npm run build && vitest run",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build --workspace cbrf",
     "build:vscode": "npm run build && npm run build --workspace cbrf",
+    "build:workbench": "npm run build:vscode && node apps/workbench/build.mjs",
+    "test:workbench": "npm run build:workbench && node apps/workbench/test.mjs",
     "check:mysql": "node scripts/check-mysql.mjs",
     "pretypecheck": "npm run build --workspace @cbrf-local/shared --workspace @cbrf-local/i18n"
   },

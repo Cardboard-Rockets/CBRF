@@ -22,8 +22,9 @@ export function toolsPanelHtml(webview, media, nonce, tr, locale) {
             <label>${tr("Connection profile", "Профиль подключения")}<select id="profile">
               <option value="">${tr("Select a profile", "Выбери профиль")}</option><option value="...">…</option>
             </select></label>
-            <label>${tr("Database", "База данных")}<select id="database" disabled><option value="">${tr("Select a database", "Выбери базу данных")}</option></select></label>
+            <label>${tr("Database for export", "База для экспорта")}<select id="database" disabled><option value="">${tr("Select a database", "Выбери базу данных")}</option></select></label>
           </div>
+          <p>${tr("Import uses the database named in the first line of the saved CBRF file.", "При импорте база берётся из первой строки сохранённого файла CBRF.")}</p>
           <form id="connect" hidden>
             <label>${tr("MySQL password (not saved)", "Пароль MySQL (не сохраняется)")}<input type="password" id="password" autocomplete="off" maxlength="4096"></label>
             <button type="submit">${tr("Connect", "Подключиться")}</button>

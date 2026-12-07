@@ -14,7 +14,7 @@ const actions = [...document.querySelectorAll("[data-action]")];
 let selected = "";
 let managing = "";
 let saved = [];
-let databases = [];
+let connected = false;
 let locked = false;
 let busy = false;
 let prompt;
@@ -28,7 +28,6 @@ function option(value, label) {
 }
 
 function controls() {
-  const connected = databases.length > 0;
   database.disabled = !connected;
   get("connect").hidden = !selected || connected;
   get("actions").hidden = !selected;
@@ -39,7 +38,9 @@ function controls() {
   get("more").inert = locked;
   for (const button of actions) {
     button.disabled =
-      locked || (dbActions.has(button.dataset.action) && !database.value);
+      locked ||
+      (dbActions.has(button.dataset.action) && !connected) ||
+      (button.dataset.action === "export" && !database.value);
   }
   get("cancel").hidden = !busy;
 }
@@ -56,9 +57,9 @@ function show(view, focus = true) {
   }
 }
 
-function setDatabases(names) {
+function setDatabases(names, isConnected = false) {
   const placeholder = database.options[0];
-  databases = names;
+  connected = isConnected;
   database.replaceChildren(
     placeholder,
     ...names.map((name) => option(name, name)),
@@ -158,7 +159,12 @@ form.addEventListener("submit", (event) => {
 for (const button of actions) {
   button.addEventListener("click", () => {
     get("more").open = false;
-    send(button.dataset.action, { id: selected, database: database.value });
+    send(button.dataset.action, {
+      id: selected,
+      ...(button.dataset.action === "export"
+        ? { database: database.value }
+        : {}),
+    });
   });
 }
 get("more").addEventListener("keydown", (event) => {
@@ -199,7 +205,7 @@ globalThis.addEventListener("message", ({ data }) => {
     managing = saved.some(({ id }) => id === data.changed) ? data.changed : "";
     updateProfiles();
   } else if (data.type === "databases") {
-    setDatabases(data.names);
+    setDatabases(data.names, data.connected === true);
   } else if (data.type === "edit") {
     form.reset();
     for (const [name, value] of Object.entries(data.fields))

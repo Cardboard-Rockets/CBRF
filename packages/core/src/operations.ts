@@ -18,6 +18,7 @@ import type {
   OperationJournal,
   OperationKind,
 } from "./operation-journal.js";
+import { readCbrfDatabase } from "./parser.js";
 import { planImportFile } from "./planner.js";
 import { dryRunMySQLFile, validateFile } from "./preview.js";
 
@@ -26,11 +27,17 @@ const fail = (code: string) => new CbrfError(code, origin, "semantic");
 
 export type OperationRequest =
   | { operation: "validate"; file: string }
-  | { operation: "dry-run"; file: string; connection: MySQLOptions }
+  | {
+      operation: "dry-run";
+      file: string;
+      connection: MySQLOptions;
+      databaseFromFile?: true;
+    }
   | {
       operation: "import";
       file: string;
       connection: MySQLOptions;
+      databaseFromFile?: true;
       confirmed?: boolean;
       expectedSourceSha256?: string;
     }
@@ -130,7 +137,10 @@ export async function runOperation(
     version: CBRF_FORMAT_VERSION,
     file: clean(basename(request.file)),
     database:
-      "connection" in request ? clean(request.connection.database) : null,
+      "connection" in request &&
+      !("databaseFromFile" in request && request.databaseFromFile)
+        ? clean(request.connection.database)
+        : null,
     transaction: "not-started",
     tables: [],
     createdTables: [],
@@ -169,6 +179,19 @@ export async function runOperation(
     await save("running");
     journalStarted = !!journal;
     if (signal?.aborted) throw fail("CANCELLED");
+    const importConnection = async (
+      input: Extract<OperationRequest, { operation: "dry-run" | "import" }>,
+    ): Promise<MySQLOptions> => {
+      if (!input.databaseFromFile) return input.connection;
+      const database = await readCbrfDatabase(input.file, signal).catch(
+        (error: unknown) => {
+          if (error instanceof CbrfError || signal?.aborted) throw error;
+          throw fail("VALIDATE_FILE_READ_FAILED");
+        },
+      );
+      report.database = clean(database);
+      return { ...input.connection, database };
+    };
     switch (request.operation) {
       case "validate": {
         emit("validating");
@@ -191,7 +214,7 @@ export async function runOperation(
         emit("planning");
         const result = await dryRunMySQLFile(
           request.file,
-          request.connection,
+          await importConnection(request),
           plannerOptions,
         );
         report.status =
@@ -212,13 +235,17 @@ export async function runOperation(
         break;
       }
       case "import": {
-        if (request.confirmed !== true) {
+        if (
+          request.confirmed !== true ||
+          (request.databaseFromFile &&
+            !/^[0-9a-f]{64}$/.test(request.expectedSourceSha256 ?? ""))
+        ) {
           report.status = "needs-confirmation";
           break;
         }
         emit("planning");
         const session = await MySQLImportSession.connect(
-          request.connection,
+          await importConnection(request),
           signal,
         );
         let handedOff = false;

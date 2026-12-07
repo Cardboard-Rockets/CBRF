@@ -9,7 +9,7 @@ import {
   exportSelection,
   type ExportValue,
 } from "./export-format.js";
-import { CbrfError, pointSpan } from "./model.js";
+import { CbrfError, exportSchemaChanged, pointSpan } from "./model.js";
 import type { Definition } from "./parser.js";
 
 const origin = pointSpan({ line: 1, column: 1, byteOffset: 0 });
@@ -135,11 +135,17 @@ export async function exportFile(
       const table =
         mode === "data" ? initial : await source.inspect(name, true, signal);
       if (table.fingerprint !== initial.fingerprint)
-        throw fail("EXPORT_SCHEMA_CHANGED");
+        throw exportSchemaChanged("reading-definition", name);
       if (mode !== "data" && !table.definition)
         throw fail("UNSUPPORTED_STRUCTURE_ELEMENT");
-      if (mode !== "structure" && !table.columns.length)
-        throw fail("UNSUPPORTED_STRUCTURE_ELEMENT");
+      if (mode !== "structure" && !table.columns.length) {
+        const error = fail("UNSUPPORTED_STRUCTURE_ELEMENT");
+        error.diagnostic.exportRestriction = {
+          table: name,
+          reason: "no-writable-columns",
+        };
+        throw error;
+      }
       tables.push(table);
     }
     await source.begin(tables, signal);
@@ -148,7 +154,7 @@ export async function exportFile(
       JSON.stringify(orderedUnique(await source.listTables(signal))) !==
         JSON.stringify(requested)
     )
-      throw fail("EXPORT_SCHEMA_CHANGED");
+      throw exportSchemaChanged("checking-inventory");
 
     const target = resolve(destination);
     const privatePath = join(

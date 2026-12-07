@@ -17,11 +17,28 @@ const copyExcept = (row: MetadataRow, keys: readonly string[]) =>
     Object.entries(row).filter(([key]) => !keys.includes(key)),
   );
 
+function canonicalCreateHeader(metadata: TableMetadata): string {
+  const ddl = metadata.createStatement;
+  if (metadata.server.lowerCaseTableNames !== 2) return ddl;
+  // MySQL on a case-insensitive filesystem can print the opened table's
+  // lowercase name after SELECT takes a metadata lock. Normalize only the
+  // CREATE TABLE header, never column names, literals, or referenced tables.
+  return ddl.replace(
+    /^CREATE TABLE (`(?:[^`]|``)+`)(?= \()/,
+    (header, displayed: string) => {
+      const expected = quoteIdentifier(metadata.name);
+      return displayed.toLowerCase() === expected.toLowerCase()
+        ? "CREATE TABLE " + expected
+        : header;
+    },
+  );
+}
+
 function showCreateTail(metadata: TableMetadata): {
   lines: string[];
   engine: string;
 } {
-  const lines = metadata.createStatement.split("\n");
+  const lines = canonicalCreateHeader(metadata).split("\n");
   if (lines.shift() !== `CREATE TABLE ${quoteIdentifier(metadata.name)} (`)
     throw fail();
   const tail = lines.pop() ?? "";
@@ -33,33 +50,97 @@ function showCreateTail(metadata: TableMetadata): {
   return { lines, engine: match[1] };
 }
 
+// The server may return INFORMATION_SCHEMA rows in a different order between
+// reads. Sort the complete rows (sequence/ordinal values remain in the keys).
+const canonicalRow = (row: MetadataRow) =>
+  JSON.stringify(
+    Object.keys(row)
+      .sort()
+      .map((key) => [key, row[key]]),
+  );
+const canonicalRows = (rows: readonly MetadataRow[]) =>
+  rows.map(canonicalRow).sort();
+
+function stableCreateStatement(
+  ddl: string,
+  noBackslashEscapes: boolean,
+): string {
+  let quote = "";
+  let depth = 0;
+  let tableClosed = false;
+  for (let i = 0; i < ddl.length; i++) {
+    const ch = ddl[i];
+    if (quote) {
+      if (ch === "\\" && quote !== "`" && !noBackslashEscapes) {
+        i++;
+      } else if (ch === quote) {
+        if (ddl[i + 1] === quote) i++;
+        else quote = "";
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "/" && ddl[i + 1] === "*") {
+      const end = ddl.indexOf("*/", i + 2);
+      if (end < 0) return ddl;
+      i = end + 1;
+      continue;
+    }
+    if (ch === "(") depth++;
+    if (ch === ")" && depth > 0) {
+      depth--;
+      if (depth === 0) tableClosed = true;
+    }
+    if (tableClosed && depth === 0 && ch === " ") {
+      const counter = /^ AUTO_INCREMENT\s*=\s*\d+(?=\s|$)/i.exec(ddl.slice(i));
+      if (counter) return ddl.slice(0, i) + ddl.slice(i + counter[0].length);
+    }
+  }
+  return ddl;
+}
+
 export function exportSchemaFingerprint(metadata: TableMetadata): string {
-  const { lines, engine } = showCreateTail(metadata);
+  // SHOW CREATE retains actual DDL options. Only its volatile table counter is
+  // excluded, regardless of optional clauses placed before ENGINE.
+  const ddl = stableCreateStatement(
+    canonicalCreateHeader(metadata),
+    metadata.server.sqlMode.split(",").includes("NO_BACKSLASH_ESCAPES"),
+  );
   return createHash("sha256")
     .update(
       JSON.stringify({
         database: metadata.database,
         name: metadata.name,
-        engine,
+        engine: metadata.table.ENGINE,
         collation: metadata.table.TABLE_COLLATION,
         createOptions: metadata.table.CREATE_OPTIONS,
         comment: metadata.table.TABLE_COMMENT,
-        ddl: lines,
-        columns: metadata.columns,
-        indexes: metadata.indexes.map((row) =>
-          copyExcept(row, ["CARDINALITY"]),
+        ddl,
+        columns: metadata.columns.map(canonicalRow),
+        indexes: canonicalRows(
+          metadata.indexes.map((row) => copyExcept(row, ["CARDINALITY"])),
         ),
-        foreignKeys: metadata.foreignKeys,
-        checks: metadata.checks,
-        partitions: metadata.partitions.map((row) =>
-          Object.fromEntries(
-            [
-              "PARTITION_NAME",
-              "PARTITION_METHOD",
-              "PARTITION_EXPRESSION",
-              "PARTITION_DESCRIPTION",
-              "TABLESPACE_NAME",
-            ].map((key) => [key, row[key]]),
+        foreignKeys: canonicalRows(metadata.foreignKeys),
+        checks: canonicalRows(metadata.checks),
+        partitions: canonicalRows(
+          metadata.partitions.map((row) =>
+            Object.fromEntries(
+              [
+                "PARTITION_NAME",
+                "PARTITION_ORDINAL_POSITION",
+                "PARTITION_METHOD",
+                "PARTITION_EXPRESSION",
+                "PARTITION_DESCRIPTION",
+                "SUBPARTITION_NAME",
+                "SUBPARTITION_ORDINAL_POSITION",
+                "SUBPARTITION_METHOD",
+                "SUBPARTITION_EXPRESSION",
+                "TABLESPACE_NAME",
+              ].map((key) => [key, row[key] ?? null]),
+            ),
           ),
         ),
       }),

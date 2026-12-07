@@ -988,6 +988,143 @@ test("export dependencies require an explicit choice and support structure or da
   }
 });
 
+test("data-only export does not require table options to fit the DDL profile", async () => {
+  await admin.query(
+    "CREATE TABLE export_options (id INT AUTO_INCREMENT PRIMARY KEY) ENGINE=InnoDB ROW_FORMAT=DYNAMIC COMMENT='fixture'",
+  );
+  await admin.query("INSERT INTO export_options VALUES (NULL)");
+  const dir = await mkdtemp(join(tmpdir(), "cbrf-export-options-"));
+  try {
+    const file = join(dir, "data.cbrf");
+    const config = { tables: ["export_options"] };
+    const source = await MySQLExportSession.connect(options);
+    const begin = source.begin.bind(source);
+    source.begin = async (tables, signal) => {
+      await admin.query("INSERT INTO export_options VALUES (NULL)");
+      await begin(tables, signal);
+    };
+    const result = await exportFile(file, source, { ...config, mode: "data" });
+    assert.equal(result.rows, 2);
+    await assert.rejects(
+      exportFile(
+        join(dir, "schema.cbrf"),
+        await MySQLExportSession.connect(options),
+        { ...config, mode: "structure" },
+      ),
+      (error) =>
+        error?.diagnostic?.code === "UNSUPPORTED_STRUCTURE_ELEMENT" &&
+        error.diagnostic.exportRestriction?.table === "export_options" &&
+        error.diagnostic.exportRestriction?.reason === "ddl-outside-profile",
+    );
+    assert.deepEqual(await readdir(dir), ["data.cbrf"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("mixed-case table names survive MySQL metadata locking during export", async () => {
+  const name = "export_medicalCards";
+  await admin.query("CREATE TABLE ?? (id INT PRIMARY KEY) ENGINE=InnoDB", [
+    name,
+  ]);
+  await admin.query("INSERT INTO ?? VALUES (1)", [name]);
+  const dir = await mkdtemp(join(tmpdir(), "cbrf-export-case-"));
+  try {
+    const source = await MySQLExportSession.connect(options);
+    const canonicalName = (await source.listTables()).find(
+      (table) => table.toLowerCase() === name.toLowerCase(),
+    );
+    assert.ok(canonicalName);
+    const file = join(dir, "mixed-case.cbrf");
+    const result = await exportFile(file, source, {
+      mode: "both",
+      tables: [canonicalName],
+    });
+    assert.deepEqual(result.tables, [canonicalName]);
+    assert.equal(result.rows, 1);
+    const parsed = await parseFile(file);
+    try {
+      assert.equal(parsed.definitions[0].table, canonicalName);
+      assert.equal(parsed.selections[0].table, canonicalName);
+    } finally {
+      await parsed.dispose();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("file-directed import previews the header database and cannot write to the profile database", async () => {
+  const alternate = "cbrf_header_other";
+  const target = "cbrf_header_target";
+  const table = "file_routed";
+  const dir = await mkdtemp(join(tmpdir(), "cbrf-header-target-"));
+  await admin.query("CREATE DATABASE ??", [alternate]);
+  await admin.query("CREATE DATABASE ??", [target]);
+  try {
+    const file = join(dir, "routing.cbrf");
+    const bytes = [
+      target,
+      "%CBRF 1.0",
+      "@file_routed",
+      "|id INT PRIMARY KEY",
+      "---",
+      "|file_routed|",
+      "|id",
+      "---",
+      '!"1"',
+      "---",
+      "",
+    ].join("\n");
+    await writeFile(file, bytes);
+    const connection = { ...options, database: alternate };
+    const mode = { file, connection, databaseFromFile: true };
+    const review = await runOperation({ ...mode, operation: "dry-run" });
+    assert.equal(review.status, "success", JSON.stringify(review.diagnostics));
+    assert.equal(review.database, target);
+    const expectedSourceSha256 = createHash("sha256")
+      .update(bytes)
+      .digest("hex");
+    await writeFile(file, bytes.replace(target, alternate));
+    const changed = await runOperation({
+      ...mode,
+      operation: "import",
+      confirmed: true,
+      expectedSourceSha256,
+    });
+    assert.equal(changed.status, "failed");
+    assert.equal(changed.diagnostics[0].code, "INPUT_CHANGED");
+    const [empty] = await admin.query(
+      "SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA IN (?,?) AND TABLE_NAME=?",
+      [alternate, target, table],
+    );
+    assert.equal(Number(empty[0].n), 0);
+    await writeFile(file, bytes);
+    const saved = await runOperation({
+      ...mode,
+      operation: "import",
+      confirmed: true,
+      expectedSourceSha256,
+    });
+    assert.equal(saved.status, "success", JSON.stringify(saved.diagnostics));
+    const [rows] = await admin.query("SELECT id FROM ??.??", [target, table]);
+    assert.equal(Number(rows[0].id), 1);
+    const [none] = await admin.query(
+      "SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?",
+      [alternate, table],
+    );
+    assert.equal(Number(none[0].n), 0);
+    await writeFile(file, bytes.replace(target, "cbrf_header_missing"));
+    const missing = await runOperation({ ...mode, operation: "dry-run" });
+    assert.equal(missing.database, "cbrf_header_missing");
+    assert.equal(missing.diagnostics[0].code, "DATABASE_NOT_FOUND");
+  } finally {
+    await admin.query("DROP DATABASE ??", [target]);
+    await admin.query("DROP DATABASE ??", [alternate]);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("export holds one snapshot across tables and concurrent data changes", async () => {
   await admin.query(
     "CREATE TABLE export_snap_a (id INT PRIMARY KEY) ENGINE=InnoDB",
@@ -1042,7 +1179,10 @@ test("concurrent DDL and cancellation leave prior destination untouched", async 
     };
     await assert.rejects(
       exportFile(path, changing, config),
-      (error) => error?.diagnostic?.code === "EXPORT_SCHEMA_CHANGED",
+      (error) =>
+        error?.diagnostic?.code === "EXPORT_SCHEMA_CHANGED" &&
+        error.diagnostic.exportSchemaChange?.table === "export_cancel" &&
+        error.diagnostic.exportSchemaChange?.phase === "locking-table",
     );
     const controller = new AbortController();
     const cancelling = await MySQLExportSession.connect(options);

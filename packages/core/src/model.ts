@@ -33,7 +33,20 @@ export interface RecordEntry {
   values: Value[];
   span: Span;
 }
+export type ExportRestriction =
+  | "non-innodb"
+  | "external-reference"
+  | "ddl-outside-profile"
+  | "no-writable-columns";
+export type ExportSchemaChangePhase =
+  | "reading-definition"
+  | "locking-table"
+  | "checking-inventory"
+  | "reading-rows";
+
 export interface Diagnostic {
+  exportSchemaChange?: { phase: ExportSchemaChangePhase; table?: string };
+  exportRestriction?: { table: string; reason: ExportRestriction };
   related?: Span[];
   code: string;
   category: "encoding" | "syntax" | "semantic";
@@ -59,6 +72,22 @@ export class CbrfError extends Error {
     };
   }
 }
+export function exportSchemaChanged(
+  phase: ExportSchemaChangePhase,
+  table?: string,
+): CbrfError {
+  const error = new CbrfError(
+    "EXPORT_SCHEMA_CHANGED",
+    pointSpan({ line: 1, column: 1, byteOffset: 0 }),
+    "semantic",
+  );
+  error.diagnostic.exportSchemaChange = {
+    phase,
+    ...(table !== undefined ? { table } : {}),
+  };
+  return error;
+}
+
 export function pointSpan(position: Position): Span {
   return { start: { ...position }, end: { ...position } };
 }

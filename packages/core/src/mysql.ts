@@ -154,7 +154,13 @@ export class MySQLAdapter {
           signal?.removeEventListener("abort", abort);
           if (error)
             reject(
-              failure(config.ssl ? "TLS_ERROR" : "MYSQL_CONNECTION_ERROR"),
+              failure(
+                error.errno === 1049
+                  ? "DATABASE_NOT_FOUND"
+                  : config.ssl
+                    ? "TLS_ERROR"
+                    : "MYSQL_CONNECTION_ERROR",
+              ),
             );
           else resolve();
         });

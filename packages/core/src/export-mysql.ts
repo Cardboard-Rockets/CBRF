@@ -5,12 +5,22 @@ import {
 } from "./export-mysql-metadata.js";
 import type { ExportSource, ExportTable } from "./exporter.js";
 import type { ExportValue } from "./export-format.js";
-import { CbrfError, pointSpan } from "./model.js";
+import {
+  CbrfError,
+  exportSchemaChanged,
+  pointSpan,
+  type ExportRestriction,
+} from "./model.js";
 import { MySQLAdapter, quoteIdentifier, type MySQLOptions } from "./mysql.js";
 import type { MetadataRow, TableMetadata } from "./mysql-schema.js";
 
 const origin = pointSpan({ line: 1, column: 1, byteOffset: 0 });
 const fail = (code: string) => new CbrfError(code, origin, "semantic");
+const restriction = (table: string, reason: ExportRestriction) => {
+  const error = fail("UNSUPPORTED_STRUCTURE_ELEMENT");
+  error.diagnostic.exportRestriction = { table, reason };
+  return error;
+};
 const binary = /^(binary|varbinary|tinyblob|blob|mediumblob|longblob)$/i;
 const columnName = (column: MetadataRow) => {
   if (typeof column.COLUMN_NAME !== "string")
@@ -29,7 +39,7 @@ const metadataWith = (metadata: TableMetadata) => ({
           row.REFERENCED_TABLE_SCHEMA !== metadata.database ||
           typeof row.REFERENCED_TABLE_NAME !== "string"
         )
-          throw fail("UNSUPPORTED_STRUCTURE_ELEMENT");
+          throw restriction(metadata.name, "external-reference");
         return row.REFERENCED_TABLE_NAME;
       }),
     ),
@@ -102,7 +112,7 @@ export class MySQLExportSession implements ExportSource {
       metadata.table.TABLE_TYPE !== "BASE TABLE" ||
       String(metadata.table.ENGINE).toLowerCase() !== "innodb"
     )
-      throw fail("UNSUPPORTED_STRUCTURE_ELEMENT");
+      throw restriction(name, "non-innodb");
     return metadata;
   }
   async inspect(
@@ -112,9 +122,17 @@ export class MySQLExportSession implements ExportSource {
   ): Promise<ExportTable> {
     const metadata = await this.#metadata(name, signal);
     const plan = metadataWith(metadata);
-    return structure
-      ? { ...plan, definition: exportMetadataDefinition(metadata) }
-      : plan;
+    if (!structure) return plan;
+    try {
+      return { ...plan, definition: exportMetadataDefinition(metadata) };
+    } catch (error) {
+      if (
+        error instanceof CbrfError &&
+        error.diagnostic.code === "UNSUPPORTED_STRUCTURE_ELEMENT"
+      )
+        throw restriction(name, "ddl-outside-profile");
+      throw error;
+    }
   }
   async begin(
     tables: readonly ExportTable[],
@@ -138,7 +156,7 @@ export class MySQLExportSession implements ExportSource {
       await this.#query(`SELECT 1 FROM ${target} LIMIT 0`, [], signal);
       const metadata = await this.#metadata(table.name, signal);
       if (table.fingerprint !== exportSchemaFingerprint(metadata))
-        throw fail("EXPORT_SCHEMA_CHANGED");
+        throw exportSchemaChanged("locking-table", table.name);
       this.#locked.set(table.name, metadata);
     }
   }
@@ -153,7 +171,7 @@ export class MySQLExportSession implements ExportSource {
       !metadata ||
       table.fingerprint !== exportSchemaFingerprint(metadata)
     )
-      throw fail("EXPORT_SCHEMA_CHANGED");
+      throw exportSchemaChanged("reading-rows", table.name);
     const columns = writable(metadata);
     const projected: string[] = [];
     const checks: string[] = [];

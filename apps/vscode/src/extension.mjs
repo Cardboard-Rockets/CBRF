@@ -104,7 +104,7 @@ export function activate(context) {
     }
   }
 
-  async function connected() {
+  async function connected(forExport = true) {
     if (!trusted()) return undefined;
     const saved = await profiles.list();
     if (!saved.length) {
@@ -126,9 +126,9 @@ export function activate(context) {
       })),
     );
     if (!selected) return undefined;
-    const database = await input(
-      tr("Existing MySQL database", "Существующая база MySQL"),
-    );
+    const database = forExport
+      ? await input(tr("Existing MySQL database", "Существующая база MySQL"))
+      : "information_schema";
     if (!database) return undefined;
     const password = await input(
       tr("MySQL password (not saved)", "Пароль MySQL (не сохраняется)"),
@@ -402,7 +402,7 @@ export function activate(context) {
 
   async function importAction(uri, doc, send, execute, panelUi) {
     if (!trusted() || !(await savedFile(uri, doc, send))) return;
-    const target = panelUi?.target ?? (await connected());
+    const target = panelUi?.target ?? (await connected(false));
     if (!target) return;
     return withOperation("CBRF MySQL", send, async (opts) => {
       const file = uri.fsPath;
@@ -410,16 +410,30 @@ export function activate(context) {
         ? await hashFile(file, opts.signal)
         : undefined;
       const review = await runOperation(
-        { operation: "dry-run", file, connection: target.config },
+        {
+          operation: "dry-run",
+          file,
+          connection: target.config,
+          databaseFromFile: true,
+        },
         opts,
       );
       showReport(review, send);
       if (!execute || review.status !== "success" || opts.signal.aborted)
         return;
+      if (expectedSourceSha256 !== (await hashFile(file, opts.signal))) {
+        const note = tr(
+          "The file changed during preview. Start the import again.",
+          "Файл изменился во время проверки. Запусти импорт заново.",
+        );
+        send?.({ type: "report", text: note, status: "failed" });
+        if (!send) void vscode.window.showWarningMessage(note);
+        return;
+      }
       const title = tr("Import into MySQL", "Импортировать в MySQL");
       const question = tr(
-        `Import ${review.counts.planned} planned records into ${target.name} / ${target.config.database}?`,
-        `Импортировать ${review.counts.planned} записей в ${target.name} / ${target.config.database}?`,
+        `Import ${review.counts.planned} planned records into ${target.name} / ${review.database}?`,
+        `Импортировать ${review.counts.planned} записей в ${target.name} / ${review.database}?`,
       );
       const detail = tr(
         "Newly created tables can remain if row changes are rolled back.",
@@ -446,6 +460,7 @@ export function activate(context) {
             operation: "import",
             file,
             connection: target.config,
+            databaseFromFile: true,
             confirmed: true,
             expectedSourceSha256,
           },

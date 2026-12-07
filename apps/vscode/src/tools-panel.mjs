@@ -68,7 +68,7 @@ export function resolveToolsPanel({
   const known = async (id) => (await profiles.list()).find((p) => p.id === id);
   const clearConnection = () => {
     connected = undefined;
-    send({ type: "databases", names: [] });
+    send({ type: "databases", names: [], connected: false });
   };
   function ask(data, signal) {
     if (closed || signal?.aborted) return Promise.resolve(undefined);
@@ -154,7 +154,7 @@ export function resolveToolsPanel({
               password: message.password,
               names: new Set(names),
             };
-            send({ type: "databases", names });
+            send({ type: "databases", names, connected: true });
           }
         } finally {
           await adapter.close();
@@ -281,7 +281,7 @@ export function resolveToolsPanel({
       if (
         !current ||
         current.profile.id !== id ||
-        !current.names.has(message.database)
+        (action === "export" && !current.names.has(message.database))
       )
         return;
       const fresh = await known(id);
@@ -299,7 +299,8 @@ export function resolveToolsPanel({
       const target = {
         name: fresh.name,
         config: await connectionFromProfile(fresh, {
-          database: message.database,
+          database:
+            action === "export" ? message.database : "information_schema",
           password: current.password,
         }),
       };

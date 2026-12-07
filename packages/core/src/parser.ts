@@ -42,6 +42,41 @@ function at(line: SourceLine, offset: number): Position {
     byteOffset: line.span.start.byteOffset + Buffer.byteLength(prefix),
   };
 }
+function databaseFromHeader(line: SourceLine): string {
+  const id = parseIdentifier(line.text, line.span.start);
+  if (id.length !== line.text.length)
+    throw new CbrfError("INVALID_IDENTIFIER", pointSpan(line.span.start));
+  return id.name;
+}
+
+/** Read the first physical line using the same decoding and grammar as import. */
+export async function readCbrfDatabase(
+  path: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  const maximum = 1024; // More than the escaped UTF-8 size of a 64-character MySQL schema.
+  const chunks = async function* () {
+    let count = 0;
+    for await (const chunk of readFileChunks(path, signal)) {
+      const ending = chunk.indexOf(10);
+      const part = ending === -1 ? chunk : chunk.subarray(0, ending + 1);
+      count += part.byteLength;
+      if (count > maximum)
+        throw new CbrfError(
+          "INVALID_IDENTIFIER",
+          pointSpan({ line: 1, column: 1, byteOffset: 0 }),
+        );
+      yield part;
+      if (ending !== -1) return;
+    }
+  };
+  for await (const line of readLines(chunks(), signal))
+    return databaseFromHeader(line);
+  throw new CbrfError(
+    "INVALID_IDENTIFIER",
+    pointSpan({ line: 1, column: 1, byteOffset: 0 }),
+  );
+}
 export async function parseDocument(
   source: AsyncIterable<Uint8Array>,
   options: ParseOptions = {},
@@ -63,10 +98,7 @@ export async function parseDocument(
       last = line.span.end;
 
       if (line.span.start.line === 1) {
-        const id = parseIdentifier(line.text, line.span.start);
-        if (id.length !== line.text.length)
-          throw new CbrfError("INVALID_IDENTIFIER", pointSpan(line.span.start));
-        database = id.name;
+        database = databaseFromHeader(line);
         continue;
       }
       const leading = line.text.match(/^[ \t]*/)?.[0].length ?? 0;

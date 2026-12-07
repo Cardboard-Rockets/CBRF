@@ -2,7 +2,7 @@
   "name": "cbrf",
   "displayName": "CBRF for VS Code",
   "description": "Validate, preview, import and export CardBoard Rockets Format for MySQL.",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "publisher": "cardboard-rockets",
   "private": true,
   "repository": {

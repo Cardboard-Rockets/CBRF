@@ -16,3 +16,9 @@ secrets/
 *.pem
 *.pfx
 *.p12
+
+# Local Codex instructions and development reports
+/AGENTS.md
+/SKILLS.md
+/DEVELOPMENT_PLAN.md
+/docs/specification/stage-*.md

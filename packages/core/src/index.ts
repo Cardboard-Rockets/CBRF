@@ -14,3 +14,6 @@ export * from "./planner.js";
 export * from "./ddl-generator.js";
 export * from "./executor.js";
 export * from "./import-session.js";
+
+export * from "./exporter.js";
+export * from "./export-mysql.js";

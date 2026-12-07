@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { registerExecutorTests } from "./executor-real.integration.mjs";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { Buffer } from "node:buffer";
 import process from "node:process";
 import { after, before, test } from "node:test";
 import mysql from "mysql2/promise";
@@ -13,6 +14,9 @@ import {
   planImportFile,
   executeImport,
   MySQLImportSession,
+  MySQLExportSession,
+  exportFile,
+  parseFile,
   compareTable,
   parseBytes,
 } from "../packages/core/dist/index.js";
@@ -821,5 +825,258 @@ test("partial revocation of a global TRIGGER grant leaves the import unverified"
     if (userCreated) await admin.query("DROP USER 'cbrf_partial_writer'@'%'");
     if (!originallyEnabled) await admin.query("SET GLOBAL partial_revokes=OFF");
     await rm(fixture, { recursive: true, force: true });
+  }
+});
+
+test("export both round-trips precision, bytes, generated columns and a checked schema", async () => {
+  await admin.query(
+    "CREATE TABLE export_precise (id BIGINT UNSIGNED PRIMARY KEY, label VARCHAR(100) COMMENT 'Описание', cash DECIMAL(28,6), bytes VARBINARY(12), b BIT(8) DEFAULT b'00000011', duration TIME(6), stamp TIMESTAMP(6), obj JSON, base INT, derived INT GENERATED ALWAYS AS (base + 1) STORED, CHECK (base > 0)) ENGINE=InnoDB",
+  );
+  await admin.query(
+    "INSERT INTO export_precise (id,label,cash,bytes,b,duration,stamp,obj,base) VALUES (?,?,?,?,b'00000011',?,?,?,?)",
+    [
+      "18446744073709551615",
+      'ё😀\nquoted"\\\u0000',
+      "1234567890123456789012.123456",
+      Buffer.from([0, 0xff, 0x7f]),
+      "-838:59:58.999999",
+      "2026-01-02 03:04:05.123456",
+      '{"large":18446744073709551615}',
+      4,
+    ],
+  );
+  const directory = await mkdtemp(join(tmpdir(), "cbrf-export-roundtrip-"));
+  const file = join(directory, "out.cbrf");
+  const target = "cbrf_roundtrip";
+  let connection;
+  try {
+    const exported = await exportFile(
+      file,
+      await MySQLExportSession.connect(options),
+      {
+        mode: "both",
+        tables: ["export_precise"],
+      },
+    );
+    assert.equal(exported.rows, 1);
+    assert.equal(
+      createHash("sha256")
+        .update(await readFile(file))
+        .digest("hex"),
+      "454fbb86cefe95fecae288d12f09816f13e95c7c52822f07a21d096e88b9ea8e",
+    );
+    const parsed = await parseFile(file);
+    try {
+      assert.equal(parsed.database, database);
+      assert.ok(!parsed.selections[0].columns.includes("derived"));
+      const [row] = await Array.fromAsync(parsed.spool.records());
+      assert.equal(row.values[0].value, "18446744073709551615");
+      assert.equal(row.values[3].value, "AP9/");
+      assert.equal(row.values[4].value, "00000011");
+      assert.match(row.values[7].value, /18446744073709551615/);
+    } finally {
+      await parsed.dispose();
+    }
+    await admin.query("CREATE DATABASE ??", [target]);
+    connection = await MySQLImportSession.connect({
+      ...options,
+      database: target,
+    });
+    const plan = await planImportFile(file, connection.adapter);
+    assert.equal(plan.status, "ready", JSON.stringify(plan.diagnostics));
+    const imported = await executeImport(plan, connection);
+    assert.equal(imported.status, "SUCCESS", JSON.stringify(imported));
+    const targetMeta = await admin.query(
+      "SHOW CREATE TABLE ??.export_precise",
+      [target],
+    );
+    assert.match(targetMeta[0][0]["Create Table"], /GENERATED ALWAYS/);
+    const [original] = await admin.query("SELECT * FROM export_precise");
+    const [restored] = await admin.query("SELECT * FROM ??.export_precise", [
+      target,
+    ]);
+    assert.deepEqual(restored, original);
+  } finally {
+    await connection?.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("export dependencies require an explicit choice and support structure or data alone", async () => {
+  await admin.query(
+    "CREATE TABLE export_parent (id INT PRIMARY KEY) ENGINE=InnoDB",
+  );
+  await admin.query(
+    "CREATE TABLE export_child (id INT PRIMARY KEY, parent_id INT, FOREIGN KEY (parent_id) REFERENCES export_parent(id)) ENGINE=InnoDB",
+  );
+  await admin.query("INSERT INTO export_parent VALUES (1)");
+  await admin.query("INSERT INTO export_child VALUES (2,1)");
+  const directory = await mkdtemp(join(tmpdir(), "cbrf-export-dependencies-"));
+  try {
+    const file = join(directory, "out.cbrf");
+    const config = { mode: "structure", tables: ["export_child"] };
+    const pending = await exportFile(
+      file,
+      await MySQLExportSession.connect(options),
+      config,
+    );
+    assert.deepEqual(pending, {
+      status: "needs-decision",
+      missingDependencies: ["export_parent"],
+    });
+    assert.deepEqual(await readdir(directory), []);
+    const structure = await exportFile(
+      file,
+      await MySQLExportSession.connect(options),
+      {
+        ...config,
+        dependencyPolicy: "include",
+      },
+    );
+    assert.deepEqual(structure.tables, ["export_child", "export_parent"]);
+    const first = await parseFile(file);
+    try {
+      assert.equal(first.definitions.length, 2);
+      assert.equal(first.selections.length, 0);
+    } finally {
+      await first.dispose();
+    }
+    const data = await exportFile(
+      file,
+      await MySQLExportSession.connect(options),
+      {
+        ...config,
+        mode: "data",
+        dependencyPolicy: "exclude",
+        overwrite: true,
+      },
+    );
+    assert.deepEqual(data.omittedDependencies, ["export_parent"]);
+    assert.equal(data.rows, 1);
+    const second = await parseFile(file);
+    try {
+      assert.equal(second.definitions.length, 0);
+      assert.equal(second.selections[0].table, "export_child");
+    } finally {
+      await second.dispose();
+    }
+    const original = await readFile(file, "utf8");
+    await assert.rejects(
+      exportFile(file, await MySQLExportSession.connect(options), {
+        ...config,
+        dependencyPolicy: "include",
+      }),
+      (error) => error?.diagnostic?.code === "EXPORT_DESTINATION_EXISTS",
+    );
+    assert.equal(await readFile(file, "utf8"), original);
+    assert.deepEqual(await readdir(directory), ["out.cbrf"]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("export holds one snapshot across tables and concurrent data changes", async () => {
+  await admin.query(
+    "CREATE TABLE export_snap_a (id INT PRIMARY KEY) ENGINE=InnoDB",
+  );
+  await admin.query(
+    "CREATE TABLE export_snap_b (id INT PRIMARY KEY) ENGINE=InnoDB",
+  );
+  await admin.query("INSERT INTO export_snap_a VALUES (1)");
+  await admin.query("INSERT INTO export_snap_b VALUES (1)");
+  const dir = await mkdtemp(join(tmpdir(), "cbrf-export-snapshot-"));
+  try {
+    const path = join(dir, "snapshot.cbrf");
+    const exporter = await MySQLExportSession.connect(options);
+    const rows = exporter.rows.bind(exporter);
+    let concurrent = false;
+    exporter.rows = async function* (table, signal) {
+      for await (const row of rows(table, signal)) {
+        if (table.name === "export_snap_a" && !concurrent) {
+          concurrent = true;
+          await admin.query("INSERT INTO export_snap_b VALUES (2)");
+        }
+        yield row;
+      }
+    };
+    const result = await exportFile(path, exporter, {
+      mode: "data",
+      tables: ["export_snap_b", "export_snap_a"],
+    });
+    assert.equal(result.rows, 2);
+    const [live] = await admin.query("SELECT COUNT(*) AS n FROM export_snap_b");
+    assert.equal(live[0].n, 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("concurrent DDL and cancellation leave prior destination untouched", async () => {
+  await admin.query(
+    "CREATE TABLE export_cancel (id INT PRIMARY KEY) ENGINE=InnoDB",
+  );
+  await admin.query("INSERT INTO export_cancel VALUES (1),(2)");
+  const dir = await mkdtemp(join(tmpdir(), "cbrf-export-cancel-"));
+  try {
+    const path = join(dir, "out.cbrf");
+    await writeFile(path, "keep this file");
+    const config = { mode: "data", tables: ["export_cancel"], overwrite: true };
+    const changing = await MySQLExportSession.connect(options);
+    const begin = changing.begin.bind(changing);
+    changing.begin = async (tables, signal) => {
+      await admin.query("ALTER TABLE export_cancel ADD COLUMN added INT");
+      await begin(tables, signal);
+    };
+    await assert.rejects(
+      exportFile(path, changing, config),
+      (error) => error?.diagnostic?.code === "EXPORT_SCHEMA_CHANGED",
+    );
+    const controller = new AbortController();
+    const cancelling = await MySQLExportSession.connect(options);
+    const rows = cancelling.rows.bind(cancelling);
+    cancelling.rows = async function* (table, signal) {
+      for await (const row of rows(table, signal)) {
+        yield row;
+        controller.abort();
+      }
+    };
+    await assert.rejects(
+      exportFile(path, cancelling, { ...config, signal: controller.signal }),
+      (error) => error?.diagnostic?.code === "CANCELLED",
+    );
+    assert.equal(await readFile(path, "utf8"), "keep this file");
+    assert.deepEqual(await readdir(dir), ["out.cbrf"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("unsupported engines and unrepresentable DDL never publish the export", async () => {
+  await admin.query("CREATE TABLE export_myisam (id INT) ENGINE=MyISAM");
+  await admin.query(
+    "CREATE TABLE export_unsupported (id INT) ENGINE=InnoDB COMMENT='unsupported table comment'",
+  );
+  const directory = await mkdtemp(join(tmpdir(), "cbrf-export-unsupported-"));
+  try {
+    const file = join(directory, "out.cbrf");
+    const unsupported = (error) =>
+      error?.diagnostic?.code === "UNSUPPORTED_STRUCTURE_ELEMENT";
+    await assert.rejects(
+      exportFile(file, await MySQLExportSession.connect(options), {
+        mode: "data",
+        tables: ["export_myisam"],
+      }),
+      unsupported,
+    );
+    await assert.rejects(
+      exportFile(file, await MySQLExportSession.connect(options), {
+        mode: "structure",
+        tables: ["export_unsupported"],
+      }),
+      unsupported,
+    );
+    assert.deepEqual(await readdir(directory), []);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });

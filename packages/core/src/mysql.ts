@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { duplicatePredicate, readUniqueKeys } from "./duplicate-keys.js";
 import type { ImportRowResult } from "./executor.js";
 import { dependencyCast, metadataDefinition } from "./dependency-mysql.js";
+import { MySQLExportSession } from "./export-mysql.js";
 import type { Definition } from "./parser.js";
 import type { DdlNode } from "./ddl.js";
 import type { PlannedTable, PlannedRecord } from "./planner.js";
@@ -202,6 +203,21 @@ export class MySQLAdapter {
       throw failure(config.ssl ? "TLS_ERROR" : "MYSQL_CONNECTION_ERROR");
     }
   }
+  static async openExportSession(
+    options: MySQLOptions,
+    signal?: AbortSignal,
+  ): Promise<MySQLExportSession> {
+    const adapter = await MySQLAdapter.connect(options, signal);
+    const session = new MySQLExportSession(adapter, adapter.#connection);
+    try {
+      await session.initialize(signal);
+      return session;
+    } catch (error) {
+      await session.close();
+      throw error;
+    }
+  }
+
   static async openImportSession(
     options: MySQLOptions,
   ): Promise<MySQLImportSession> {

@@ -164,6 +164,30 @@ const diagnosticMessages: Readonly<
     ru: "DDL недопустим внутри транзакции данных.",
     en: "DDL is not allowed in the data transaction.",
   },
+  EXPORT_OPTIONS_INVALID: {
+    ru: "Некорректно указаны параметры экспорта.",
+    en: "The export options are invalid.",
+  },
+  EXPORT_TABLES_REQUIRED: {
+    ru: "Нет таблиц для экспорта.",
+    en: "No tables are available for export.",
+  },
+  EXPORT_SCHEMA_CHANGED: {
+    ru: "Структура исходной базы изменилась во время подготовки экспорта.",
+    en: "The source database schema changed while preparing export.",
+  },
+  EXPORT_MYSQL_READ_FAILED: {
+    ru: "Не удалось безопасно прочитать снимок MySQL.",
+    en: "The MySQL snapshot could not be read safely.",
+  },
+  EXPORT_DESTINATION_EXISTS: {
+    ru: "Файл назначения уже существует. Выбери другое имя или подтверди замену.",
+    en: "The destination already exists. Choose another name or confirm replacement.",
+  },
+  EXPORT_FAILED: {
+    ru: "Не удалось сохранить экспорт.",
+    en: "The export could not be saved.",
+  },
   IMPORT_DUPLICATE_UNCONFIRMED: {
     ru: "Дубликат или безопасность его обработки нельзя подтвердить.",
     en: "The duplicate or the safety of handling it could not be verified.",

@@ -273,7 +273,7 @@ function dictionaryExpression(source: string): string {
 }
 
 /** Convert server-rendered SQL literals to CBRF DDL literals, preserving values. */
-function normalizeServerLiterals(
+export function normalizeServerLiterals(
   source: string,
   charset: string | null,
   noBackslashEscapes: boolean,

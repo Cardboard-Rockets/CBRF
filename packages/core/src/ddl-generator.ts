@@ -209,6 +209,13 @@ function element(node: DdlNode): string {
       );
   }
 }
+/** Canonical single-line CBRF DDL text, not an executable statement. */
+export function renderDefinitionLine(node: DdlNode): string {
+  const sql = element(node);
+  parseDdl(sql, node.span.start);
+  return sql;
+}
+
 /** Only typed profile constructs. Session must retain strict mode and use NO_BACKSLASH_ESCAPES. */
 export function generateCreateTable(
   database: string,
@@ -218,8 +225,7 @@ export function generateCreateTable(
     const columns: string[] = [],
       options: string[] = [];
     for (const node of definition.elements) {
-      const sql = element(node);
-      parseDdl(sql, node.span.start);
+      const sql = renderDefinitionLine(node);
       (node.kind === "table-option" ? options : columns).push(sql);
     }
     if (

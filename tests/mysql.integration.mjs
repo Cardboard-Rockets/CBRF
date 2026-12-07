@@ -19,6 +19,7 @@ import {
   dryRunFile,
   dryRunMySQLFile,
   runOperation,
+  ProfileStore,
   parseFile,
   compareTable,
   parseBytes,
@@ -1240,5 +1241,78 @@ test("failure to journal the commit rolls back data and reports leftover DDL", a
     assert.equal(rows[0].n, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a profile tests mutual TLS with a client certificate and never persists secret material", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cbrf-mtls-profile-"));
+  const caFile = join(directory, "ca.pem");
+  const certFile = join(directory, "client.pem");
+  const keyFile = join(directory, "key.pem");
+  const storePath = join(directory, "profiles.json");
+  const user = "cbrf_profile_mtls";
+  let created = false;
+  try {
+    assert.ok(process.env.CBRF_TEST_CA && process.env.CBRF_TEST_SERVER_NAME);
+    assert.ok(
+      process.env.CBRF_TEST_CLIENT_CERT_FILE &&
+        process.env.CBRF_TEST_CLIENT_KEY_FILE,
+    );
+    await writeFile(caFile, process.env.CBRF_TEST_CA, { mode: 0o600 });
+    await writeFile(
+      certFile,
+      await readFile(process.env.CBRF_TEST_CLIENT_CERT_FILE),
+      {
+        mode: 0o600,
+      },
+    );
+    await writeFile(
+      keyFile,
+      await readFile(process.env.CBRF_TEST_CLIENT_KEY_FILE),
+      { mode: 0o600 },
+    );
+    await admin.query("CREATE USER 'cbrf_profile_mtls'@'%' REQUIRE X509");
+    created = true;
+    await admin.query("GRANT SELECT ON ??.* TO 'cbrf_profile_mtls'@'%'", [
+      database,
+    ]);
+    const draft = {
+      name: "Isolated mTLS",
+      host,
+      port,
+      user,
+      transport: {
+        mode: "tls",
+        caFile,
+        certFile,
+        keyFile,
+        serverName: process.env.CBRF_TEST_SERVER_NAME,
+      },
+    };
+    const profiles = new ProfileStore(storePath);
+    const allowed = await profiles.create(draft, { database });
+    assert.equal(allowed.transport.mode, "tls");
+    const persisted = await readFile(storePath, "utf8");
+    assert.ok(!persisted.includes("BEGIN PRIVATE KEY"));
+    assert.ok(!persisted.includes("BEGIN CERTIFICATE"));
+    await assert.rejects(
+      profiles.update(
+        allowed.id,
+        {
+          ...draft,
+          transport: {
+            mode: "tls",
+            caFile,
+            serverName: process.env.CBRF_TEST_SERVER_NAME,
+          },
+        },
+        { database },
+      ),
+      (error) => error?.diagnostic?.code === "TLS_ERROR",
+    );
+    assert.equal(await readFile(storePath, "utf8"), persisted);
+  } finally {
+    if (created) await admin.query("DROP USER 'cbrf_profile_mtls'@'%'");
+    await rm(directory, { recursive: true, force: true });
   }
 });

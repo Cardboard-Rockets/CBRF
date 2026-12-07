@@ -164,6 +164,42 @@ const diagnosticMessages: Readonly<
     ru: "DDL недопустим внутри транзакции данных.",
     en: "DDL is not allowed in the data transaction.",
   },
+  PROFILE_INVALID: {
+    ru: "Некорректные поля профиля.",
+    en: "Invalid profile fields.",
+  },
+  PROFILE_TLS_REQUIRED: {
+    ru: "Без TLS можно подключаться только к локальному MySQL.",
+    en: "Only local MySQL can use plaintext.",
+  },
+  PROFILE_TLS_PAIR_REQUIRED: {
+    ru: "Для mTLS нужны сертификат и приватный ключ.",
+    en: "mTLS requires both a client certificate and its private key.",
+  },
+  PROFILE_TLS_PAIR_MISMATCH: {
+    ru: "Приватный ключ не соответствует сертификату.",
+    en: "The private key does not match the client certificate.",
+  },
+  PROFILE_TLS_MATERIAL_INVALID: {
+    ru: "Не удалось безопасно прочитать сертификат или ключ TLS.",
+    en: "The TLS certificate or key could not be read safely.",
+  },
+  PROFILE_TLS_CERTIFICATE_EXPIRED: {
+    ru: "Сертификат TLS просрочен или ещё не действителен.",
+    en: "A TLS certificate is expired or not yet valid.",
+  },
+  PROFILE_STORE_READ_FAILED: {
+    ru: "Не удалось прочитать профили подключений.",
+    en: "Connection profiles could not be read.",
+  },
+  PROFILE_STORE_WRITE_FAILED: {
+    ru: "Не удалось сохранить профили подключений.",
+    en: "Connection profiles could not be saved.",
+  },
+  PROFILE_NOT_FOUND: {
+    ru: "Профиль подключения не найден.",
+    en: "The connection profile was not found.",
+  },
   OPERATION_FAILED: {
     ru: "Операцию не удалось завершить.",
     en: "The operation could not be completed.",

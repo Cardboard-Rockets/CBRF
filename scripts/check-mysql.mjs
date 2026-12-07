@@ -1,5 +1,8 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import console from "node:console";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -67,6 +70,7 @@ async function checkMySQL(branch, image) {
   const container = `cbrf-stage1-${randomUUID()}`;
   let version;
   let failure;
+  let credentialDirectory;
   try {
     await docker([
       "create",
@@ -129,6 +133,33 @@ async function checkMySQL(branch, image) {
     )?.[1];
     if (!serverName)
       throw new Error("Isolated MySQL certificate name was not found.");
+    // These ephemeral isolated-server credentials never enter subprocess arguments,
+    // inherited environment values, CI logs or the repository.
+    const clientCert =
+      /-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----/.exec(
+        await docker([
+          "exec",
+          container,
+          "cat",
+          "/var/lib/mysql/client-cert.pem",
+        ]),
+      )?.[0];
+    const clientKey =
+      /-----BEGIN ((?:RSA )?PRIVATE KEY)-----[A-Za-z0-9+/=\r\n]+-----END \1-----/.exec(
+        await docker([
+          "exec",
+          container,
+          "cat",
+          "/var/lib/mysql/client-key.pem",
+        ]),
+      )?.[0];
+    if (!clientCert || !clientKey)
+      throw new Error("Isolated MySQL client TLS fixture was not readable.");
+    credentialDirectory = await mkdtemp(join(tmpdir(), "cbrf-isolated-tls-"));
+    const clientCertFile = join(credentialDirectory, "cert.pem");
+    const clientKeyFile = join(credentialDirectory, "key.pem");
+    await writeFile(clientCertFile, clientCert, { mode: 0o600 });
+    await writeFile(clientKeyFile, clientKey, { mode: 0o600 });
     const integration = await exec(
       process.execPath,
       ["--test", "tests/mysql.integration.mjs"],
@@ -143,6 +174,8 @@ async function checkMySQL(branch, image) {
           CBRF_TEST_BRANCH: branch,
           CBRF_TEST_CA: ca,
           CBRF_TEST_SERVER_NAME: serverName,
+          CBRF_TEST_CLIENT_CERT_FILE: clientCertFile,
+          CBRF_TEST_CLIENT_KEY_FILE: clientKeyFile,
         },
       },
     ).catch((error) => {
@@ -164,6 +197,8 @@ async function checkMySQL(branch, image) {
       { cause: error },
     );
   } finally {
+    if (credentialDirectory)
+      await rm(credentialDirectory, { recursive: true, force: true });
     await docker(["rm", "--force", "--volumes", container]).catch((error) => {
       if (!error.stderr?.includes(`No such container: ${container}`)) {
         throw new Error(

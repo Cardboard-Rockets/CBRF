@@ -7,13 +7,30 @@ import {
   MySQLAdapter,
 } from "../packages/core/dist/index.js";
 describe("safe MySQL connection policy", () => {
-  it.each(["8.0.46", "8.0.46-log", "8.4.13", "8.4.13.1"])("accepts %s", (v) =>
-    expect(supportedMySQL(v)).toBe(true),
-  );
+  it.each([
+    "8.0.46",
+    "8.0.46-log",
+    "8.4.13",
+    "8.4.13.1",
+    "9.0.0",
+    "9.0.1",
+    "9.1.0",
+    "9.2.0",
+    "9.3.0",
+    "9.4.0",
+    "9.5.0",
+    "9.6.0-commercial",
+    "9.7.4.1",
+  ])("accepts %s", (v) => expect(supportedMySQL(v)).toBe(true));
   it.each([
     "5.7.44",
-    "9.0.1",
     "8.1.1",
+    "10.0.0",
+    "26.7.0",
+    "9.5",
+    "9.5.0.bad",
+    "9.5.0-MariaDB",
+    "9.5.0-Percona",
     "10.11.0-MariaDB",
     "8.0.32-TiDB",
     "8.4evil",

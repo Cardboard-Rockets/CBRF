@@ -189,7 +189,9 @@ after(async () => {
 
 test("real supported version and server settings", () => {
   assert.ok(
-    adapter.server.version.startsWith(process.env.CBRF_TEST_BRANCH + "."),
+    adapter.server.version.startsWith(
+      process.env.CBRF_TEST_BRANCH.split(".").slice(0, 2).join(".") + ".",
+    ),
   );
   assert.ok([0, 1, 2].includes(adapter.server.lowerCaseTableNames));
   assert.equal(typeof adapter.server.sqlMode, "string");

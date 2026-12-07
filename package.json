@@ -23,7 +23,7 @@
     "test": "npm run build && vitest run",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm test",
     "check:mysql": "node scripts/check-mysql.mjs",
-    "pretypecheck": "npm run build --workspace @cbrf-local/i18n"
+    "pretypecheck": "npm run build --workspace @cbrf-local/shared --workspace @cbrf-local/i18n"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

@@ -1053,10 +1053,18 @@ export class MySQLImportSession {
       if (
         mode === "strict" ||
         !(error instanceof ImportSessionError) ||
-        error.connectionLost ||
-        error.serverCode !== "ER_DUP_ENTRY"
+        error.connectionLost
       )
         throw error;
+      // The SQL-layer FK implementation can reject the row before InnoDB reports
+      // its duplicate. Keep the FK failure explicit and let the executor roll back.
+      if (error.serverCode === "ER_NO_REFERENCED_ROW_2")
+        throw new ImportSessionError(
+          "IMPORT_DUPLICATE_FOREIGN_KEY",
+          false,
+          error.serverCode,
+        );
+      if (error.serverCode !== "ER_DUP_ENTRY") throw error;
       return this.#resolveDuplicate(record, columns, target, insert, mode);
     }
   }

@@ -1,6 +1,6 @@
 # CBRF for VS Code
 
-Расширение для CardBoard Rockets Format: проверка файлов `.cbrf` и перенос поддерживаемых таблиц между MySQL 8.0 и 8.4. Работает в настольном VS Code 1.149 или новее. Отдельные CLI, Desktop и MySQL Workbench не нужны.
+Расширение для CardBoard Rockets Format: проверка файлов `.cbrf` и перенос поддерживаемых таблиц между Oracle MySQL 8.0, 8.4 и 9.x. Работает в настольном VS Code 1.149 или новее. Отдельные CLI, Desktop и MySQL Workbench не нужны.
 
 ## Быстрый старт
 

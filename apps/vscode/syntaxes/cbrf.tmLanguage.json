@@ -1,0 +1,42 @@
+{
+  "name": "CBRF",
+  "scopeName": "source.cbrf",
+  "patterns": [
+    { "match": "^\\s*#.*$", "name": "comment.line.number-sign.cbrf" },
+    { "match": "^\\s*%CBRF\\b.*$", "name": "keyword.control.version.cbrf" },
+    { "match": "^\\s*---\\s*$", "name": "punctuation.separator.cbrf" },
+    { "match": "^\\s*(@|\\||!)", "name": "keyword.control.block.cbrf" },
+    {
+      "begin": "\"",
+      "end": "\"",
+      "name": "string.quoted.double.cbrf",
+      "patterns": [
+        {
+          "match": "\\\\(?:u[0-9a-fA-F]{4}|.)",
+          "name": "constant.character.escape.cbrf"
+        }
+      ]
+    },
+    {
+      "begin": "'",
+      "end": "'",
+      "name": "string.quoted.single.cbrf",
+      "patterns": [{ "match": "''", "name": "constant.character.escape.cbrf" }]
+    },
+    {
+      "begin": "`",
+      "end": "`",
+      "name": "entity.name.identifier.cbrf",
+      "patterns": [{ "match": "``", "name": "constant.character.escape.cbrf" }]
+    },
+    { "match": "\\b(?:NULL|DEFAULT)\\b", "name": "constant.language.cbrf" },
+    {
+      "match": "(?i)\\b(?:INT|BIGINT|DECIMAL|VARCHAR|TEXT|BINARY|VARBINARY|DATE|TIME|DATETIME|TIMESTAMP|BIT|JSON|ENUM|SET|BLOB|BOOLEAN|DOUBLE)\\b",
+      "name": "storage.type.cbrf"
+    },
+    {
+      "match": "(?i)\\b(?:PRIMARY|FOREIGN|KEY|UNIQUE|CHECK|REFERENCES|INDEX|ON|UPDATE|DELETE|CASCADE|RESTRICT|ENGINE|COLLATE|AUTO_INCREMENT|GENERATED|STORED|VIRTUAL|COMMENT)\\b",
+      "name": "keyword.other.schema.cbrf"
+    }
+  ]
+}

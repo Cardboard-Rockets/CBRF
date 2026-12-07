@@ -7,7 +7,7 @@ import { fallbackLocale, supportedLocales } from "@cbrf-local/i18n";
 
 const root = new URL("../", import.meta.url);
 const workspaces = [
-  ["apps/vscode", "vscode", ["core", "i18n", "ui"]],
+  ["apps/vscode", "vscode", ["core", "i18n"]],
   ["packages/core", "core", ["shared", "i18n"]],
   ["packages/i18n", "i18n", []],
   ["packages/shared", "shared", []],
@@ -32,7 +32,9 @@ describe("npm workspace boundaries", () => {
         expectedDependencies.mysql2 = "3.26.1";
       }
 
-      expect(manifest.name).toBe(workspaceName(name));
+      expect(manifest.name).toBe(
+        name === "vscode" ? "cbrf" : workspaceName(name),
+      );
       expect(manifest.private).toBe(true);
       expect(manifest.dependencies ?? {}).toEqual(expectedDependencies);
       expect(realpathSync(new URL(`node_modules/${manifest.name}`, root))).toBe(

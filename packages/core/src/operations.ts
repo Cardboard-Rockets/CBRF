@@ -32,6 +32,7 @@ export type OperationRequest =
       file: string;
       connection: MySQLOptions;
       confirmed?: boolean;
+      expectedSourceSha256?: string;
     }
   | {
       operation: "export";
@@ -222,11 +223,12 @@ export async function runOperation(
         );
         let handedOff = false;
         try {
-          const plan = await planImportFile(
-            request.file,
-            session.adapter,
-            plannerOptions,
-          );
+          const plan = await planImportFile(request.file, session.adapter, {
+            ...plannerOptions,
+            ...(request.expectedSourceSha256
+              ? { expectedSourceSha256: request.expectedSourceSha256 }
+              : {}),
+          });
           try {
             if (plan.status !== "ready") {
               report.diagnostics = [...plan.diagnostics];

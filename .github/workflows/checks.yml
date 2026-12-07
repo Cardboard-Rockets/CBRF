@@ -22,6 +22,7 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: npm run check
+      - run: npm run package:vsix --workspace cbrf -- --out "$RUNNER_TEMP/cbrf-ci.vsix"
 
   mysql:
     name: MySQL ${{ matrix.branch }} integration

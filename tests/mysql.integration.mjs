@@ -1316,3 +1316,26 @@ test("a profile tests mutual TLS with a client certificate and never persists se
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("import confirmation cannot be reused if the on-disk input changes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cbrf-confirmed-input-"));
+  const file = join(dir, "source.cbrf");
+  try {
+    const original =
+      database +
+      '\n@op_confirmed_hash\n|id INT PRIMARY KEY\n---\n|op_confirmed_hash|\n|id\n---\n!"1"\n---\n';
+    await writeFile(file, original.replace('!"1"', '!"2"'));
+    const report = await runOperation({
+      operation: "import",
+      file,
+      connection: options,
+      confirmed: true,
+      expectedSourceSha256: createHash("sha256").update(original).digest("hex"),
+    });
+    assert.equal(report.status, "failed", JSON.stringify(report));
+    assert.equal(report.diagnostics[0].code, "INPUT_CHANGED");
+    assert.equal(await adapter.table("op_confirmed_hash"), undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -38,6 +38,7 @@ export interface PlannerAdapter extends DependencyResolver {
 export interface PlannerOptions {
   signal?: AbortSignal;
   tempRoot?: string;
+  expectedSourceSha256?: string;
 }
 export interface PlannedRecord extends RecordEntry {
   sourceSelection: Selection;
@@ -224,6 +225,14 @@ export async function planImportFile(
     }
     document = await parseDocument(source(), options);
     const sourceFingerprint = sourceHash.digest("hex");
+    if (
+      options.expectedSourceSha256 !== undefined &&
+      sourceFingerprint !== options.expectedSourceSha256
+    ) {
+      fail("INPUT_CHANGED");
+      await dispose();
+      return invalid();
+    }
     const database = adapter.database;
     const settings = JSON.stringify(adapter.server);
     const tableKey = (name: string) =>

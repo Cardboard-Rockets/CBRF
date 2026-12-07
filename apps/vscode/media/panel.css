@@ -1,0 +1,44 @@
+body {
+  color: var(--vscode-editor-foreground);
+  font-family: var(--vscode-font-family);
+  padding: 1.25rem;
+}
+main {
+  max-width: 62rem;
+}
+section {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-block: 1rem;
+}
+button {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 0.5rem 0.85rem;
+  cursor: pointer;
+}
+button:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+button:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+pre {
+  background: var(--vscode-textCodeBlock-background);
+  border-left: 3px solid var(--vscode-focusBorder);
+  border-radius: 4px;
+  font-family: var(--vscode-editor-font-family);
+  max-width: 100%;
+  overflow: auto;
+  padding: 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

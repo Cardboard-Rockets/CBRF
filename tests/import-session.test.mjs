@@ -204,7 +204,7 @@ describe("strict import session", () => {
         return [[{ ENGINE: "InnoDB", TABLE_TYPE: "BASE TABLE" }], []];
       if (sql.startsWith("SELECT CONCAT"))
         return [[{ grantee: "'test'@'localhost'" }], []];
-      if (sql.startsWith("SELECT PRIVILEGE_TYPE")) return [[], []];
+      if (sql.includes("information_schema.USER_PRIVILEGES")) return [[], []];
       return [{}, []];
     });
     try {

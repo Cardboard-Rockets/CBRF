@@ -164,6 +164,22 @@ const diagnosticMessages: Readonly<
     ru: "DDL недопустим внутри транзакции данных.",
     en: "DDL is not allowed in the data transaction.",
   },
+  IMPORT_DUPLICATE_UNCONFIRMED: {
+    ru: "Дубликат или безопасность его обработки нельзя подтвердить.",
+    en: "The duplicate or the safety of handling it could not be verified.",
+  },
+  IMPORT_DUPLICATE_TEMP_REQUIRED: {
+    ru: "Для проверки дубликата нужно право CREATE TEMPORARY TABLES.",
+    en: "Checking the duplicate requires the CREATE TEMPORARY TABLES privilege.",
+  },
+  IMPORT_DUPLICATE_AMBIGUOUS: {
+    ru: "Уникальные ключи указывают на разные существующие записи.",
+    en: "Unique keys point to different existing rows.",
+  },
+  IMPORT_DUPLICATE_FOREIGN_KEY: {
+    ru: "Дубликат также нарушает ограничение внешнего ключа.",
+    en: "The duplicate also violates a foreign key constraint.",
+  },
   IMPORT_MODE_UNSUPPORTED: {
     ru: "Режим импорта не поддерживается.",
     en: "Import mode is unsupported.",

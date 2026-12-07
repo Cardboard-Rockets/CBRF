@@ -60,8 +60,8 @@ export function registerExecutorTests({
   async function awaitWaiting(name) {
     for (let attempt = 0; attempt < 200; attempt++) {
       const [rows] = await getAdmin().query(
-        "SELECT p.INFO FROM information_schema.PROCESSLIST p JOIN information_schema.INNODB_TRX t ON t.trx_mysql_thread_id=p.ID WHERE t.trx_state='LOCK WAIT' AND p.INFO LIKE ?",
-        [`INSERT INTO %${name}%`],
+        "SELECT 1 FROM performance_schema.data_lock_waits w JOIN performance_schema.data_locks l ON l.ENGINE=w.ENGINE AND l.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID WHERE BINARY l.OBJECT_SCHEMA=BINARY ? AND BINARY l.OBJECT_NAME=BINARY ? LIMIT 1",
+        [database, name],
       );
       if (rows.length) {
         await delay(30);
@@ -186,6 +186,34 @@ export function registerExecutorTests({
     } finally {
       await writer?.end();
       await admin.query("DROP USER 'cbrf_hidden_writer'@'%'");
+    }
+  });
+  test("duplicate update resolves uniqueness after a concurrent insert commits", async () => {
+    await getAdmin().query(
+      "CREATE TABLE exec_dup_concurrent (id INT PRIMARY KEY, score INT DEFAULT 1) ENGINE=InnoDB",
+    );
+    const lock = await blocker();
+    let pending;
+    try {
+      await lock.beginTransaction();
+      await lock.query("INSERT INTO exec_dup_concurrent VALUES (1,1)");
+      pending = run(
+        '|exec_dup_concurrent|+\n|id\n|score\n---\n!"1"\n!"8"\n---\n',
+      );
+      await awaitWaiting("exec_dup_concurrent");
+      await lock.commit();
+      const result = await pending;
+      assert.equal(result.status, "SUCCESS", JSON.stringify(result));
+      assert.equal(result.insertedRecords, 0);
+      assert.equal(result.updatedRecords, 1);
+      const [rows] = await getAdmin().query(
+        "SELECT score FROM exec_dup_concurrent",
+      );
+      assert.equal(rows[0].score, 8);
+    } finally {
+      await lock.rollback().catch(() => {});
+      await pending?.catch(() => {});
+      await lock.end();
     }
   });
   test("executor cancels active waiting INSERT and confirms rollback", async () => {

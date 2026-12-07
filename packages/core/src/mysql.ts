@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { duplicatePredicate, readUniqueKeys } from "./duplicate-keys.js";
+import type { ImportRowResult } from "./executor.js";
 import { dependencyCast, metadataDefinition } from "./dependency-mysql.js";
 import type { Definition } from "./parser.js";
 import type { DdlNode } from "./ddl.js";
@@ -729,6 +732,8 @@ const importError = (error: unknown): ImportSessionError => {
     ].includes(raw?.code ?? "");
   const known = [
     "ER_DUP_ENTRY",
+    "ER_DBACCESS_DENIED_ERROR",
+    "ER_TABLEACCESS_DENIED_ERROR",
     "ER_NO_REFERENCED_ROW_2",
     "ER_ROW_IS_REFERENCED_2",
     "ER_CHECK_CONSTRAINT_VIOLATED",
@@ -776,8 +781,11 @@ export function safeTriggerTarget(
     table: decodedIdentifier(insert[2] ?? insert[1]!),
   };
 }
-/** Dedicated strict-import connection; no arbitrary SQL execution capability is exposed. */
+/** Dedicated import connection; no arbitrary SQL execution capability is exposed. */
 export class MySQLImportSession {
+  readonly supportsDuplicateModes = true;
+  #duplicateLocks = false;
+  #triggerEvents = new Map<string, ReadonlySet<string>>();
   readonly adapter: MySQLAdapter;
   #connection: Connection;
   #options: MySQLOptions | undefined;
@@ -851,6 +859,7 @@ export class MySQLImportSession {
     }));
     const seen = new Set<string>();
     this.#safetyTables = [];
+    this.#triggerEvents.clear();
     while (pending.length) {
       const target = pending.shift()!;
       const key = JSON.stringify([target.database, target.table]);
@@ -879,7 +888,7 @@ export class MySQLImportSession {
         )
       )[0];
       const privilege = await this.#query<RowDataPacket[]>(
-        "SELECT PRIVILEGE_TYPE FROM information_schema.USER_PRIVILEGES WHERE BINARY GRANTEE=BINARY ? AND PRIVILEGE_TYPE='TRIGGER' UNION ALL SELECT PRIVILEGE_TYPE FROM information_schema.SCHEMA_PRIVILEGES WHERE BINARY GRANTEE=BINARY ? AND BINARY TABLE_SCHEMA=BINARY ? AND PRIVILEGE_TYPE='TRIGGER' UNION ALL SELECT PRIVILEGE_TYPE FROM information_schema.TABLE_PRIVILEGES WHERE BINARY GRANTEE=BINARY ? AND BINARY TABLE_SCHEMA=BINARY ? AND BINARY TABLE_NAME=BINARY ? AND PRIVILEGE_TYPE='TRIGGER'",
+        "SELECT 'global' AS grant_scope FROM information_schema.USER_PRIVILEGES WHERE BINARY GRANTEE=BINARY ? AND PRIVILEGE_TYPE='TRIGGER' UNION ALL SELECT 'schema' AS grant_scope FROM information_schema.SCHEMA_PRIVILEGES WHERE BINARY GRANTEE=BINARY ? AND BINARY TABLE_SCHEMA=BINARY ? AND PRIVILEGE_TYPE='TRIGGER' UNION ALL SELECT 'table' AS grant_scope FROM information_schema.TABLE_PRIVILEGES WHERE BINARY GRANTEE=BINARY ? AND BINARY TABLE_SCHEMA=BINARY ? AND BINARY TABLE_NAME=BINARY ? AND PRIVILEGE_TYPE='TRIGGER'",
         [
           String(identity!.grantee),
           String(identity!.grantee),
@@ -889,11 +898,22 @@ export class MySQLImportSession {
           target.table,
         ],
       );
-      if (!privilege.length)
+      const specific = privilege.some(
+        (row) => row.grant_scope === "schema" || row.grant_scope === "table",
+      );
+      if (
+        !specific &&
+        (!privilege.some((row) => row.grant_scope === "global") ||
+          !(await this.#completeGlobalGrants()))
+      )
         throw new ImportSessionError("IMPORT_SAFETY_UNCONFIRMED");
       const triggers = await this.#query<RowDataPacket[]>(
-        "SELECT ACTION_STATEMENT FROM information_schema.TRIGGERS WHERE BINARY EVENT_OBJECT_SCHEMA=BINARY ? AND BINARY EVENT_OBJECT_TABLE=BINARY ?",
+        "SELECT ACTION_STATEMENT,EVENT_MANIPULATION FROM information_schema.TRIGGERS WHERE BINARY EVENT_OBJECT_SCHEMA=BINARY ? AND BINARY EVENT_OBJECT_TABLE=BINARY ?",
         [target.database, target.table],
+      );
+      this.#triggerEvents.set(
+        key,
+        new Set(triggers.map((trigger) => String(trigger.EVENT_MANIPULATION))),
       );
       for (const trigger of triggers) {
         const indirect = safeTriggerTarget(
@@ -917,8 +937,14 @@ export class MySQLImportSession {
       throw new ImportSessionError("IMPORT_DDL_IN_TRANSACTION");
     await this.#query(generateCreateTable(this.adapter.database, definition));
   }
-  async begin(tables: readonly PlannedTable[]): Promise<void> {
+  async begin(
+    tables: readonly PlannedTable[],
+    duplicateLocks = false,
+  ): Promise<void> {
     if (this.#transaction) throw new ImportSessionError("IMPORT_SESSION_BUSY");
+    this.#duplicateLocks = duplicateLocks;
+    if (duplicateLocks)
+      await this.#query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     await this.#query("START TRANSACTION");
     this.#transaction = true;
     await this.preflight(tables);
@@ -945,12 +971,18 @@ export class MySQLImportSession {
         break;
     }
   }
-  async insert(record: PlannedRecord, definition: Definition): Promise<number> {
+  async insert(
+    record: PlannedRecord,
+    definition: Definition,
+  ): Promise<number | ImportRowResult> {
     if (!this.#transaction || this.#committing)
       throw new ImportSessionError("IMPORT_SESSION_BUSY");
+    const { mode, table } = record.selection;
     if (
-      record.selection.mode !== "strict" ||
-      !Array.isArray(record.selection.columns)
+      (mode !== "strict" &&
+        (!this.#duplicateLocks || (mode !== "skip" && mode !== "update"))) ||
+      !Array.isArray(record.selection.columns) ||
+      !record.selection.columns.length
     )
       throw new ImportSessionError("IMPORT_MODE_UNSUPPORTED");
     const columns = record.selection.columns;
@@ -983,13 +1015,270 @@ export class MySQLImportSession {
       } else values.push(value.value);
       return "?";
     });
-    const result = await this.#query<ResultSetHeader>(
-      `INSERT INTO ${quoteIdentifier(this.adapter.database)}.${quoteIdentifier(record.selection.table)} (${columns.map(quoteIdentifier).join(",")}) VALUES (${placeholders.join(",")})`,
-      values,
+    const insert = async (target: string) => {
+      const result = await this.#query<ResultSetHeader>(
+        `INSERT INTO ${target} (${columns.map(quoteIdentifier).join(",")}) VALUES (${placeholders.join(",")})`,
+        values,
+      );
+      if (result.warningStatus)
+        throw new ImportSessionError("VALUE_CONVERSION_ERROR");
+      return result.affectedRows;
+    };
+    const target = `${quoteIdentifier(this.adapter.database)}.${quoteIdentifier(table)}`;
+    try {
+      return await insert(target);
+    } catch (error) {
+      if (
+        mode === "strict" ||
+        !(error instanceof ImportSessionError) ||
+        error.connectionLost ||
+        error.serverCode !== "ER_DUP_ENTRY"
+      )
+        throw error;
+      return this.#resolveDuplicate(record, columns, target, insert, mode);
+    }
+  }
+
+  async #resolveDuplicate(
+    record: PlannedRecord,
+    columns: readonly string[],
+    target: string,
+    insert: (table: string) => Promise<number>,
+    mode: "skip" | "update",
+  ): Promise<ImportRowResult> {
+    const metadata = await this.adapter.table(record.selection.table);
+    const unverified = () =>
+      new ImportSessionError("IMPORT_DUPLICATE_UNCONFIRMED");
+    if (!metadata) throw unverified();
+    const events = this.#triggerEvents.get(
+      JSON.stringify([metadata.database, metadata.name]),
     );
-    if (result.warningStatus)
-      throw new ImportSessionError("VALUE_CONVERSION_ERROR");
-    return result.affectedRows;
+    // A duplicate from an INSERT trigger can belong to a different table, and
+    // a trigger can change the candidate before the engine evaluates uniqueness.
+    if (
+      !events ||
+      events.has("INSERT") ||
+      (mode === "update" && events.has("UPDATE"))
+    )
+      throw unverified();
+
+    const selected = new Map(
+      columns.map((col, i) => [col.toLowerCase(), record.values[i]!]),
+    );
+    const keys = readUniqueKeys(metadata);
+    if (!keys?.length) throw unverified();
+    const unstable = new Set<string>();
+    const generated = new Set<string>();
+    const implicitAuto = new Set<string>();
+    for (const col of metadata.columns) {
+      if (typeof col.COLUMN_NAME !== "string") throw unverified();
+      const name = col.COLUMN_NAME;
+      const extra = String(col.EXTRA ?? "");
+      const value = selected.get(name.toLowerCase());
+      if (col.GENERATION_EXPRESSION) generated.add(name);
+      if (
+        /auto_increment/i.test(extra) &&
+        (!value ||
+          value.kind === "null" ||
+          value.kind === "default" ||
+          (value.kind === "string" &&
+            /^[+-]?0+$/.test(value.value) &&
+            !this.adapter.server.sqlMode
+              .split(",")
+              .includes("NO_AUTO_VALUE_ON_ZERO")))
+      ) {
+        if (value && mode === "update") throw unverified();
+        implicitAuto.add(name);
+      }
+      if (
+        (!value || value.kind === "default") &&
+        (/DEFAULT_GENERATED/i.test(extra) ||
+          /^CURRENT_TIMESTAMP(?:\(\d*\))?$/i.test(
+            String(col.COLUMN_DEFAULT ?? ""),
+          ))
+      )
+        unstable.add(name);
+    }
+    const candidateKeys = keys.filter(
+      (key) => !key.parts.some((part) => implicitAuto.has(part.column)),
+    );
+    const unstableInputs = implicitAuto.size + unstable.size > 0;
+    if (
+      (unstableInputs &&
+        metadata.checks.some((check) => check.ENFORCED !== "NO")) ||
+      candidateKeys.some((key) =>
+        key.parts.some(
+          ({ column }) =>
+            unstable.has(column) || (unstableInputs && generated.has(column)),
+        ),
+      ) ||
+      metadata.foreignKeys.some(
+        (fk) =>
+          typeof fk.COLUMN_NAME !== "string" ||
+          unstable.has(fk.COLUMN_NAME) ||
+          implicitAuto.has(fk.COLUMN_NAME) ||
+          (unstableInputs && generated.has(fk.COLUMN_NAME)),
+      )
+    )
+      throw unverified();
+    const predicate = duplicatePredicate(candidateKeys);
+    if (!predicate) throw unverified();
+    const scratch = `${quoteIdentifier(metadata.database)}.${quoteIdentifier(
+      "cbrf_" + randomUUID().replaceAll("-", ""),
+    )}`;
+    // TEMPORARY DDL does not commit the data transaction. LIKE copies types,
+    // checks and indexes, but not foreign keys or triggers. The temporary table
+    // is session-private and is also removed when the connection is closed.
+    try {
+      await this.#query(`CREATE TEMPORARY TABLE ${scratch} LIKE ${target}`);
+    } catch (error) {
+      if (
+        error instanceof ImportSessionError &&
+        !error.connectionLost &&
+        ["ER_DBACCESS_DENIED_ERROR", "ER_TABLEACCESS_DENIED_ERROR"].includes(
+          error.serverCode ?? "",
+        )
+      )
+        throw new ImportSessionError("IMPORT_DUPLICATE_TEMP_REQUIRED");
+      throw error;
+    }
+    await insert(scratch);
+    const matches = await this.#query<RowDataPacket[]>(
+      `SELECT 1 FROM ${target} target JOIN ${scratch} candidate ON (${predicate}) LIMIT 2 FOR UPDATE OF target`,
+    );
+    if (!matches.length) throw unverified();
+    if (mode === "update" && matches.length !== 1)
+      throw new ImportSessionError("IMPORT_DUPLICATE_AMBIGUOUS");
+    await this.#checkDuplicateForeignKeys(metadata, scratch);
+    if (mode === "skip") {
+      await this.#query(`DROP TEMPORARY TABLE ${scratch}`);
+      return { kind: "skipped" };
+    }
+
+    const actualColumns = new Map(
+      metadata.columns.map((col) => [
+        String(col.COLUMN_NAME).toLowerCase(),
+        col,
+      ]),
+    );
+    const updates = new Map<string, string>();
+    for (const name of columns) {
+      const col = actualColumns.get(name.toLowerCase());
+      if (
+        !col ||
+        typeof col.COLUMN_NAME !== "string" ||
+        col.GENERATION_EXPRESSION
+      )
+        throw unverified();
+      const quoted = quoteIdentifier(col.COLUMN_NAME);
+      updates.set(col.COLUMN_NAME, `target.${quoted} = candidate.${quoted}`);
+    }
+    for (const col of metadata.columns) {
+      const name = String(col.COLUMN_NAME);
+      if (updates.has(name) || !/on update/i.test(String(col.EXTRA ?? "")))
+        continue;
+      const quoted = quoteIdentifier(name);
+      updates.set(name, `target.${quoted} = target.${quoted}`);
+    }
+
+    // Incoming cascades can be invisible to a restricted account. If visibility
+    // cannot be attested, only change columns which cannot affect a parent key.
+    const potentiallyReferenced = new Set(
+      metadata.indexes
+        .map((row) => row.COLUMN_NAME)
+        .filter((name): name is string => typeof name === "string"),
+    );
+    const mayChange =
+      generated.size > 0
+        ? [...updates.keys()]
+        : [...updates.keys()].filter((name) => potentiallyReferenced.has(name));
+    if (mayChange.length && !(await this.#canSeeCascades())) {
+      const unchanged = mayChange.map((name) => {
+        const id = quoteIdentifier(name);
+        return `BINARY target.${id} <=> BINARY candidate.${id}`;
+      });
+      const trusted = await this.#query<RowDataPacket[]>(
+        `SELECT 1 FROM ${target} target JOIN ${scratch} candidate ON (${predicate}) WHERE ${unchanged.map((part) => "(" + part + ")").join(" AND ")} LIMIT 1 FOR UPDATE OF target`,
+      );
+      if (!trusted.length) throw unverified();
+    }
+    const written = await this.#query<ResultSetHeader>(
+      `UPDATE ${target} target JOIN ${scratch} candidate ON (${predicate}) SET ${[...updates.values()].join(",")}`,
+    );
+    if (written.warningStatus || written.affectedRows > 1) throw unverified();
+    await this.#query(`DROP TEMPORARY TABLE ${scratch}`);
+    return { kind: written.changedRows === 0 ? "unchanged" : "updated" };
+  }
+
+  async #checkDuplicateForeignKeys(
+    metadata: TableMetadata,
+    scratch: string,
+  ): Promise<void> {
+    const unverified = () =>
+      new ImportSessionError("IMPORT_DUPLICATE_UNCONFIRMED");
+    const foreign = new Map<string, MetadataRow[]>();
+    for (const row of metadata.foreignKeys) {
+      if (typeof row.CONSTRAINT_NAME !== "string") throw unverified();
+      const rows = foreign.get(row.CONSTRAINT_NAME) ?? [];
+      rows.push(row);
+      foreign.set(row.CONSTRAINT_NAME, rows);
+    }
+    for (const rows of foreign.values()) {
+      const [reference] = rows;
+      const schema = reference?.REFERENCED_TABLE_SCHEMA;
+      const table = reference?.REFERENCED_TABLE_NAME;
+      if (typeof schema !== "string" || typeof table !== "string")
+        throw unverified();
+      const nonNull: string[] = [];
+      const comparisons: string[] = [];
+      for (const row of rows) {
+        if (
+          row.REFERENCED_TABLE_SCHEMA !== schema ||
+          row.REFERENCED_TABLE_NAME !== table ||
+          typeof row.COLUMN_NAME !== "string" ||
+          typeof row.REFERENCED_COLUMN_NAME !== "string"
+        )
+          throw unverified();
+        const child = `candidate.${quoteIdentifier(row.COLUMN_NAME)}`;
+        nonNull.push(`${child} IS NOT NULL`);
+        comparisons.push(
+          `parent.${quoteIdentifier(row.REFERENCED_COLUMN_NAME)} = ${child}`,
+        );
+      }
+      const needsParent = await this.#query<RowDataPacket[]>(
+        `SELECT 1 FROM ${scratch} candidate WHERE ${nonNull.join(" AND ")}`,
+      );
+      if (!needsParent.length) continue;
+      const parent = `${quoteIdentifier(schema)}.${quoteIdentifier(table)}`;
+      const present = await this.#query<RowDataPacket[]>(
+        `SELECT 1 FROM ${parent} parent JOIN ${scratch} candidate ON ${comparisons.join(" AND ")} LIMIT 1 FOR SHARE OF parent`,
+      );
+      if (!present.length)
+        throw new ImportSessionError(
+          "IMPORT_DUPLICATE_FOREIGN_KEY",
+          false,
+          "ER_NO_REFERENCED_ROW_2",
+        );
+    }
+  }
+
+  async #canSeeCascades(): Promise<boolean> {
+    const direct = await this.#query<RowDataPacket[]>(
+      "SELECT PRIVILEGE_TYPE FROM information_schema.USER_PRIVILEGES WHERE BINARY GRANTEE=BINARY CONCAT(CHAR(39),SUBSTRING_INDEX(CURRENT_USER(),'@',1),CHAR(39),'@',CHAR(39),SUBSTRING_INDEX(CURRENT_USER(),'@',-1),CHAR(39)) AND PRIVILEGE_TYPE='SELECT'",
+    );
+    return direct.length > 0 && (await this.#completeGlobalGrants());
+  }
+
+  async #completeGlobalGrants(): Promise<boolean> {
+    const grants = await this.#query<RowDataPacket[]>(
+      "SHOW GRANTS FOR CURRENT_USER",
+    );
+    return (
+      grants.length > 0 &&
+      !grants.some((row) =>
+        Object.values(row).some((value) => /^REVOKE\s/i.test(String(value))),
+      )
+    );
   }
   async commit(): Promise<void> {
     this.#committing = true;

@@ -10,12 +10,21 @@ import {
 } from "./planner.js";
 import { generateCreateTable } from "./ddl-generator.js";
 
+export type ImportRowResult = { kind: "skipped" | "updated" | "unchanged" };
+
 export interface ImportSession {
+  readonly supportsDuplicateModes?: boolean;
   readonly adapter: PlannerAdapter;
   preflight(tables: readonly PlannedTable[]): Promise<void>;
   createTable(definition: Definition): Promise<void>;
-  begin(tables: readonly PlannedTable[]): Promise<void>;
-  insert(record: PlannedRecord, definition: Definition): Promise<number | void>;
+  begin(
+    tables: readonly PlannedTable[],
+    duplicateLocks?: boolean,
+  ): Promise<void>;
+  insert(
+    record: PlannedRecord,
+    definition: Definition,
+  ): Promise<number | void | ImportRowResult>;
   commit(): Promise<void>;
   rollback(): Promise<void>;
   cancelActive(): Promise<void>;
@@ -36,6 +45,9 @@ export interface ImportResult {
   transaction: "not-started" | "committed" | "rolled-back" | "unknown";
   attemptedRecords: number;
   insertedRecords: number;
+  skippedRecords: number;
+  updatedRecords: number;
+  unchangedRecords: number;
   persistedRecords: number | null;
   createdTables: string[];
   uncertainCreatedTables: string[];
@@ -65,6 +77,9 @@ export async function executeImport(
     transaction: "not-started",
     attemptedRecords: 0,
     insertedRecords: 0,
+    skippedRecords: 0,
+    updatedRecords: 0,
+    unchangedRecords: 0,
     persistedRecords: 0,
     createdTables: [],
     uncertainCreatedTables: [],
@@ -115,11 +130,17 @@ export async function executeImport(
     const batchSize = options.batchSize ?? 256;
     if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 4096)
       throw failure("INVALID_IMPORT_PLAN");
-    // Reject unsupported modes before CREATE or any transaction work; no records are buffered.
+    let duplicateLocks = false;
     for await (const record of plan.records()) {
       checkCancelled();
-      if (record.selection.mode !== "strict")
+      const mode = record.selection.mode;
+      if (mode === "strict") continue;
+      if (
+        !session.supportsDuplicateModes ||
+        (mode !== "skip" && mode !== "update")
+      )
         throw failure("UNSUPPORTED_IMPORT_MODE");
+      duplicateLocks = true;
     }
     for (const name of plan.createOrder) {
       const table = plan.tables.find(
@@ -148,7 +169,7 @@ export async function executeImport(
     checkCancelled();
     // Mark before BEGIN: a lost response must never be treated as proof of no transaction.
     transaction = true;
-    await session.begin(plan.tables);
+    await session.begin(plan.tables, duplicateLocks);
     await checkFresh();
     notify("importing");
     let inBatch = 0;
@@ -162,8 +183,12 @@ export async function executeImport(
       );
       if (!table) throw failure("INVALID_IMPORT_PLAN");
       result.attemptedRecords++;
-      const inserted = await session.insert(record, table.definition);
-      result.insertedRecords += inserted ?? 1;
+      const row = await session.insert(record, table.definition);
+      if (typeof row !== "object") result.insertedRecords += row ?? 1;
+      else if (row.kind === "skipped") result.skippedRecords++;
+      else if (row.kind === "updated") result.updatedRecords++;
+      else if (row.kind === "unchanged") result.unchangedRecords++;
+      else throw failure("IMPORT_FAILED");
       checkCancelled();
       if (++inBatch === batchSize) {
         inBatch = 0;
@@ -185,7 +210,7 @@ export async function executeImport(
     transaction = false;
     result.status = "SUCCESS";
     result.transaction = "committed";
-    result.persistedRecords = result.insertedRecords;
+    result.persistedRecords = result.insertedRecords + result.updatedRecords;
   } catch (error) {
     if (error instanceof CbrfError) result.diagnostics.push(error.diagnostic);
     else result.diagnostics.push(failure("IMPORT_FAILED").diagnostic);

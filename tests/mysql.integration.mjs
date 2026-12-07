@@ -563,13 +563,7 @@ test("strict executor rolls back rows across tables after UNIQUE failure and ret
     assert.equal(rows[0].n, 0);
   }
 });
-test("strict executor rejects skip before CREATE and rejects changed source", async () => {
-  const skipped = await runStrictFixture(
-    "skip",
-    '@exec_skip\n|id INT\n---\n|exec_skip|?\n|id\n---\n!"1"\n---\n',
-  );
-  assert.equal(skipped.status, "FAILED");
-  assert.equal(await adapter.table("exec_skip"), undefined);
+test("strict executor rejects a changed source before CREATE", async () => {
   const stale = await runStrictFixture(
     "stale",
     '@exec_stale\n|id INT\n---\n|exec_stale|\n|id\n---\n!"1"\n---\n',
@@ -604,4 +598,228 @@ registerExecutorTests({
   getAdapter: () => adapter,
   options,
   database,
+});
+
+test("duplicate modes insert, skip and update only selected columns", async () => {
+  await admin.query(
+    "CREATE TABLE exec_dup_modes (id INT PRIMARY KEY, label VARCHAR(20), unrelated VARCHAR(20) DEFAULT 'defaulted', changed TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB",
+  );
+  await admin.query(
+    "INSERT INTO exec_dup_modes VALUES (1,'old','keep','2001-01-01 00:00:00')",
+  );
+  const r = await runStrictFixture(
+    "duplicate-modes",
+    [
+      "|exec_dup_modes|?",
+      "|id",
+      "|label",
+      "---",
+      '!"1"',
+      '!"ignored"',
+      "---",
+      '!"2"',
+      '!"new"',
+      "---",
+      "|exec_dup_modes|+",
+      "|id",
+      "|label",
+      "---",
+      '!"1"',
+      '!"changed"',
+      "---",
+      '!"1"',
+      '!"changed"',
+      "---",
+    ].join("\n") + "\n",
+  );
+  assert.equal(r.status, "SUCCESS", JSON.stringify(r));
+  assert.equal(r.attemptedRecords, 4);
+  assert.equal(r.insertedRecords, 1);
+  assert.equal(r.skippedRecords, 1);
+  assert.equal(r.updatedRecords, 1);
+  assert.equal(r.unchangedRecords, 1);
+  assert.equal(r.persistedRecords, 2);
+  const [rows] = await admin.query(
+    "SELECT id,label,unrelated,YEAR(changed) AS year FROM exec_dup_modes ORDER BY id",
+  );
+  assert.equal(rows[0].label, "changed");
+  assert.equal(rows[0].unrelated, "keep");
+  assert.equal(rows[0].year, 2001);
+  assert.equal(rows[1].label, "new");
+});
+
+test("duplicate update refuses different rows matched by PRIMARY and an accent-insensitive prefix", async () => {
+  await admin.query(
+    "CREATE TABLE exec_dup_amb (id INT PRIMARY KEY, label VARCHAR(20) COLLATE utf8mb4_0900_ai_ci, UNIQUE KEY uq_label (label(4))) ENGINE=InnoDB",
+  );
+  await admin.query(
+    "INSERT INTO exec_dup_amb VALUES (1,'Abéctail'),(2,'Other')",
+  );
+  const r = await runStrictFixture(
+    "duplicate-ambiguous",
+    '|exec_dup_amb|+\n|id\n|label\n---\n!"2"\n!"ABECnew"\n---\n',
+  );
+  assert.equal(r.status, "FAILED", JSON.stringify(r));
+  assert.equal(r.transaction, "rolled-back");
+  assert.equal(r.diagnostics[0].code, "IMPORT_DUPLICATE_AMBIGUOUS");
+  const [rows] = await admin.query(
+    "SELECT label FROM exec_dup_amb ORDER BY id",
+  );
+  assert.deepEqual(
+    rows.map((row) => row.label),
+    ["Abéctail", "Other"],
+  );
+});
+
+test("duplicate skip does not mask an FK failure after a planned parent disappears", async () => {
+  await admin.query(
+    "CREATE TABLE exec_dup_parent (id INT PRIMARY KEY) ENGINE=InnoDB",
+  );
+  await admin.query(
+    "CREATE TABLE exec_dup_child (id INT PRIMARY KEY, parent_id INT NOT NULL, FOREIGN KEY (parent_id) REFERENCES exec_dup_parent(id)) ENGINE=InnoDB",
+  );
+  await admin.query("INSERT INTO exec_dup_parent VALUES (1),(2)");
+  await admin.query("INSERT INTO exec_dup_child VALUES (1,1)");
+  const r = await runStrictFixture(
+    "duplicate-invalid-fk",
+    '|exec_dup_child|?\n|id\n|parent_id\n---\n!"1"\n!"2"\n---\n',
+    () => admin.query("DELETE FROM exec_dup_parent WHERE id=2"),
+  );
+  assert.equal(r.status, "FAILED", JSON.stringify(r));
+  assert.equal(r.transaction, "rolled-back");
+  assert.equal(r.diagnostics[0].code, "IMPORT_DUPLICATE_FOREIGN_KEY");
+  assert.equal(r.skippedRecords, 0);
+  const [rows] = await admin.query("SELECT parent_id FROM exec_dup_child");
+  assert.equal(rows[0].parent_id, 1);
+});
+
+test("implicit auto-increment and nullable unique columns preserve MySQL duplicate semantics", async () => {
+  await admin.query(
+    "CREATE TABLE exec_dup_auto (id INT PRIMARY KEY AUTO_INCREMENT, label VARCHAR(20) UNIQUE, v INT DEFAULT 1) ENGINE=InnoDB",
+  );
+  await admin.query("INSERT INTO exec_dup_auto(label) VALUES ('old'),(NULL)");
+  const r = await runStrictFixture(
+    "duplicate-auto",
+    '|exec_dup_auto|?\n|label\n---\n!"old"\n---\n!NULL\n---\n',
+  );
+  assert.equal(r.status, "SUCCESS", JSON.stringify(r));
+  assert.equal(r.skippedRecords, 1);
+  assert.equal(r.insertedRecords, 1);
+  const [rows] = await admin.query(
+    "SELECT COUNT(*) AS n FROM exec_dup_auto WHERE label IS NULL",
+  );
+  assert.equal(rows[0].n, 2);
+});
+
+test("duplicate resolution rolls back earlier updates when a later row violates CHECK", async () => {
+  await admin.query(
+    "CREATE TABLE exec_dup_rollback (id INT PRIMARY KEY, score INT CHECK (score >= 0)) ENGINE=InnoDB",
+  );
+  await admin.query("INSERT INTO exec_dup_rollback VALUES (1,1)");
+  const r = await runStrictFixture(
+    "duplicate-check-rollback",
+    '|exec_dup_rollback|+\n|id\n|score\n---\n!"1"\n!"2"\n---\n!"1"\n!"-1"\n---\n',
+  );
+  assert.equal(r.status, "FAILED", JSON.stringify(r));
+  assert.equal(r.transaction, "rolled-back");
+  assert.equal(r.updatedRecords, 1);
+  assert.equal(r.persistedRecords, 0);
+  const [rows] = await admin.query("SELECT score FROM exec_dup_rollback");
+  assert.equal(rows[0].score, 1);
+});
+
+test("duplicate update recognizes one row addressed by two keys and uses selected DEFAULT", async () => {
+  await admin.query(
+    "CREATE TABLE exec_dup_same (id INT PRIMARY KEY, email VARCHAR(20) UNIQUE, v INT DEFAULT 3) ENGINE=InnoDB",
+  );
+  await admin.query("INSERT INTO exec_dup_same VALUES (1,'same',5)");
+  const r = await runStrictFixture(
+    "duplicate-same",
+    '|exec_dup_same|+\n|id\n|email\n|v\n---\n!"1"\n!"same"\n!DEFAULT\n---\n',
+  );
+  assert.equal(r.status, "SUCCESS", JSON.stringify(r));
+  assert.equal(r.updatedRecords, 1);
+  const [rows] = await admin.query("SELECT v FROM exec_dup_same");
+  assert.equal(rows[0].v, 3);
+});
+
+test("duplicate mode never skips a conflicting write originating in an INSERT trigger", async () => {
+  await admin.query(
+    "CREATE TABLE exec_dup_trigger_source (id INT PRIMARY KEY) ENGINE=InnoDB",
+  );
+  await admin.query(
+    "CREATE TABLE exec_dup_trigger_target (id INT PRIMARY KEY) ENGINE=InnoDB",
+  );
+  await admin.query("INSERT INTO exec_dup_trigger_target VALUES (1)");
+  await admin.query(
+    "CREATE TRIGGER exec_dup_trigger AFTER INSERT ON exec_dup_trigger_source FOR EACH ROW INSERT INTO exec_dup_trigger_target(id) VALUES (NEW.id)",
+  );
+  const r = await runStrictFixture(
+    "duplicate-trigger",
+    '|exec_dup_trigger_source|?\n|id\n---\n!"1"\n---\n',
+  );
+  assert.equal(r.status, "FAILED", JSON.stringify(r));
+  assert.equal(r.diagnostics[0].code, "IMPORT_DUPLICATE_UNCONFIRMED");
+  assert.equal(r.skippedRecords, 0);
+  const [rows] = await admin.query(
+    "SELECT COUNT(*) AS n FROM exec_dup_trigger_source",
+  );
+  assert.equal(rows[0].n, 0);
+});
+
+test("partial revocation of a global TRIGGER grant leaves the import unverified", async () => {
+  await admin.query(
+    "CREATE TABLE exec_revoked_source (id INT PRIMARY KEY) ENGINE=InnoDB",
+  );
+  await admin.query(
+    "CREATE TABLE exec_revoked_target (id INT PRIMARY KEY) ENGINE=InnoDB",
+  );
+  await admin.query(
+    "CREATE TRIGGER exec_revoked_trigger AFTER INSERT ON exec_revoked_source FOR EACH ROW INSERT INTO exec_revoked_target(id) VALUES (NEW.id)",
+  );
+  const [settings] = await admin.query(
+    "SELECT @@GLOBAL.partial_revokes AS value",
+  );
+  const originallyEnabled = Number(settings[0].value) === 1;
+  if (!originallyEnabled) await admin.query("SET GLOBAL partial_revokes=ON");
+  const fixture = await mkdtemp(join(tmpdir(), "cbrf-partial-revoke-"));
+  let plan, session, userCreated;
+  try {
+    await admin.query("CREATE USER 'cbrf_partial_writer'@'%'");
+    userCreated = true;
+    await admin.query("GRANT TRIGGER ON *.* TO 'cbrf_partial_writer'@'%'");
+    await admin.query("REVOKE TRIGGER ON ??.* FROM 'cbrf_partial_writer'@'%'", [
+      database,
+    ]);
+    await admin.query(
+      "GRANT SELECT, INSERT ON ??.exec_revoked_source TO 'cbrf_partial_writer'@'%'",
+      [database],
+    );
+    const path = join(fixture, "input.cbrf");
+    await writeFile(
+      path,
+      database + '\n|exec_revoked_source|\n|id\n---\n!"1"\n---\n',
+    );
+    session = await MySQLImportSession.connect({
+      ...options,
+      user: "cbrf_partial_writer",
+    });
+    plan = await planImportFile(path, session.adapter);
+    assert.equal(plan.status, "ready", JSON.stringify(plan.diagnostics));
+    const result = await executeImport(plan, session);
+    assert.equal(result.status, "FAILED", JSON.stringify(result));
+    assert.equal(result.diagnostics[0].code, "IMPORT_SAFETY_UNCONFIRMED");
+    assert.equal(result.attemptedRecords, 0);
+    const [rows] = await admin.query(
+      "SELECT (SELECT COUNT(*) FROM exec_revoked_source) AS source_count, (SELECT COUNT(*) FROM exec_revoked_target) AS target_count",
+    );
+    assert.equal(rows[0].source_count, 0);
+    assert.equal(rows[0].target_count, 0);
+  } finally {
+    await session?.close();
+    await plan?.dispose();
+    if (userCreated) await admin.query("DROP USER 'cbrf_partial_writer'@'%'");
+    if (!originallyEnabled) await admin.query("SET GLOBAL partial_revokes=OFF");
+    await rm(fixture, { recursive: true, force: true });
+  }
 });

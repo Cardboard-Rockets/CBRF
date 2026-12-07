@@ -1,6 +1,5 @@
-import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
-import { readLines } from "./reader.js";
+import { readFileChunks, readLines } from "./reader.js";
 import { parseIdentifier, parseValue } from "./lexer.js";
 import { parseDdl, type DdlNode } from "./ddl.js";
 import { RecordSpool } from "./spool.js";
@@ -225,10 +224,7 @@ export function parseFile(
   path: string,
   options: ParseOptions = {},
 ): Promise<ParsedDocument> {
-  return parseDocument(
-    createReadStream(path, options.signal ? { signal: options.signal } : {}),
-    options,
-  );
+  return parseDocument(readFileChunks(path, options.signal), options);
 }
 export function parseBytes(
   bytes: Uint8Array | string,

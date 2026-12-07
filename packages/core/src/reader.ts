@@ -1,3 +1,4 @@
+import { createReadStream } from "node:fs";
 import { CbrfError, pointSpan } from "./model.js";
 import type { Position, SourceLine } from "./model.js";
 
@@ -116,4 +117,13 @@ export async function* readLines(
     if (signal?.aborted) void Promise.resolve(closing).catch(() => undefined);
     else await closing;
   }
+}
+
+/** Defer stream creation until the consuming iterator is ready to see errors. */
+export async function* readFileChunks(
+  path: string,
+  signal?: AbortSignal,
+): AsyncGenerator<Uint8Array> {
+  for await (const chunk of createReadStream(path, signal ? { signal } : {}))
+    yield chunk as Buffer;
 }

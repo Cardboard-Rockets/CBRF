@@ -16,6 +16,8 @@ import {
   MySQLImportSession,
   MySQLExportSession,
   exportFile,
+  dryRunFile,
+  dryRunMySQLFile,
   parseFile,
   compareTable,
   parseBytes,
@@ -1077,6 +1079,83 @@ test("unsupported engines and unrepresentable DDL never publish the export", asy
     );
     assert.deepEqual(await readdir(directory), []);
   } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Dry Run works with SELECT-only account and returns no executable plan or record values", async () => {
+  await admin.query(
+    "CREATE TABLE preview_existing (id INT PRIMARY KEY, label VARCHAR(50)) ENGINE=InnoDB",
+  );
+  await admin.query("INSERT INTO preview_existing VALUES (1,'old')");
+  await admin.query("CREATE USER 'cbrf_preview_reader'@'%'");
+  const directory = await mkdtemp(join(tmpdir(), "cbrf-dry-run-"));
+  const user = "cbrf_preview_reader";
+  try {
+    await admin.query("GRANT SELECT ON ??.* TO 'cbrf_preview_reader'@'%'", [
+      database,
+    ]);
+    const file = join(directory, "input.cbrf");
+    await writeFile(
+      file,
+      database +
+        '\n@preview_new\n|id INT PRIMARY KEY\n---\n|preview_existing|+\n|id\n|label\n---\n!"1"\n!"private-value-fixture"\n---\n|preview_new|\n|id\n---\n!"2"\n---\n',
+    );
+    const before = await snapshot();
+    const result = await dryRunMySQLFile(file, { ...options, user });
+    assert.equal(result.status, "ready", JSON.stringify(result));
+    assert.equal(result.plannedRecords, 2);
+    assert.deepEqual(result.createOrder, ["preview_new"]);
+    assert.equal(
+      result.tables.find((t) => t.name === "preview_existing").modes.update,
+      1,
+    );
+    assert.equal(
+      result.tables.find((t) => t.name === "preview_new").status,
+      "missing",
+    );
+    assert.ok(result.warnings.includes("SERVER_CONSTRAINTS_DEFERRED"));
+    assert.equal("records" in result, false);
+    assert.ok(!JSON.stringify(result).includes("private-value-fixture"));
+    assert.equal(await snapshot(), before);
+  } finally {
+    await admin.query("DROP USER 'cbrf_preview_reader'@'%'");
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Dry Run never returns a ready preview after its source changes", async () => {
+  await admin.query(
+    "CREATE TABLE preview_changed (id INT PRIMARY KEY) ENGINE=InnoDB",
+  );
+  const directory = await mkdtemp(join(tmpdir(), "cbrf-dry-stale-"));
+  let reader;
+  try {
+    const file = join(directory, "input.cbrf");
+    const original = database + '\n|preview_changed|\n|id\n---\n!"1"\n---\n';
+    await writeFile(file, original);
+    reader = await MySQLAdapter.connect(options);
+    const table = reader.table.bind(reader);
+    let modified = false;
+    reader.table = async (...args) => {
+      const result = await table(...args);
+      if (!modified) {
+        modified = true;
+        await writeFile(file, original.replace('!"1"', '!"2"'));
+      }
+      return result;
+    };
+    const stale = await dryRunFile(file, reader);
+    assert.equal(stale.status, "stale", JSON.stringify(stale));
+    assert.equal(stale.diagnostics[0].code, "INPUT_CHANGED");
+    assert.equal(stale.plannedRecords, 0);
+    assert.deepEqual(stale.createOrder, []);
+    const [rows] = await admin.query(
+      "SELECT COUNT(*) AS n FROM preview_changed",
+    );
+    assert.equal(rows[0].n, 0);
+  } finally {
+    await reader?.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

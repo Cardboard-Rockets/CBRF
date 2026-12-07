@@ -164,6 +164,14 @@ const diagnosticMessages: Readonly<
     ru: "DDL недопустим внутри транзакции данных.",
     en: "DDL is not allowed in the data transaction.",
   },
+  VALIDATE_FILE_READ_FAILED: {
+    ru: "Не удалось прочитать файл для автономной проверки.",
+    en: "The file could not be read for offline validation.",
+  },
+  DRY_RUN_FAILED: {
+    ru: "Не удалось построить предварительный план импорта.",
+    en: "The import preview could not be prepared.",
+  },
   EXPORT_OPTIONS_INVALID: {
     ru: "Некорректно указаны параметры экспорта.",
     en: "The export options are invalid.",

@@ -51,7 +51,7 @@ export function quoteIdentifier(name: string): string {
 }
 export function supportedMySQL(version: string): boolean {
   return (
-    /^8\.(0|4)\.\d+(?:[-+.]|$)/.test(version) &&
+    /^(?:8\.(?:0|4)|9\.\d+)\.\d+(?:\.\d+)?(?:[-+][\w.+-]+)?$/.test(version) &&
     !/mariadb|tidb|percona/i.test(version)
   );
 }

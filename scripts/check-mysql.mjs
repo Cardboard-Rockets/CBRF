@@ -13,6 +13,17 @@ const images = {
   "8.0":
     "mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b",
   8.4: "mysql:8.4.13.1@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5",
+  "9.0.0":
+    "mysql:9.0.0@sha256:72a37ddc9f839cfd84f1f6815fb31ba26f37f4c200b90e49607797480e3be446",
+  "9.0":
+    "mysql:9.0.1@sha256:92dc869678019f65d761155dacac660a904f6245bfe1b7997da0a73b2bfc68c9",
+  9.1: "mysql:9.1.0@sha256:0255b469f0135a0236d672d60e3154ae2f4538b146744966d96440318cc822c6",
+  9.2: "mysql:9.2.0@sha256:0596fa224cdf3b3355ce3ddbfd7ce77be27ec9e51841dfc5d2e1c8b81eea69d2",
+  9.3: "mysql:9.3.0@sha256:b9d8b7ec6e6aced08b1cfe50776f8e323c0a625adf4e10e69f90fc686ea10807",
+  9.4: "mysql:9.4.0@sha256:135bc87cce147c3d28cecb9ad270b814cb52805af7ddeea83bfcaf157d05a6b2",
+  9.5: "mysql:9.5.0@sha256:57c892ddeb17e6c7dddf219914db017b2cf3e2797806a75424444b83622cc8ef",
+  9.6: "mysql:9.6.0@sha256:c5df04bee1a42b74a5841c6409e669cf62126cd0416f00c1cea8ab933b9361b9",
+  9.7: "mysql:9.7.4.1@sha256:c9a3824e69ce61f18b2573ec26639904bd83e772e922439523729983d0d12330",
 };
 const database = "cbrf_stage1";
 const stop = new AbortController();
@@ -92,8 +103,14 @@ async function checkMySQL(branch, image) {
     await docker(["start", container]);
     version = await waitForMySQL(container);
     stop.signal.throwIfAborted();
-    if (!version.startsWith(`${branch}.`)) {
-      throw new Error(`Expected MySQL ${branch}.x, got ${version}.`);
+    const expected = image.split("@")[0].split(":")[1];
+    // Emergency four-part image releases can report the three-part server version.
+    const build = version.split("-")[0];
+    if (
+      build !== expected &&
+      build !== expected.split(".").slice(0, 3).join(".")
+    ) {
+      throw new Error(`Expected MySQL ${expected}, got ${version}.`);
     }
     const bindings = JSON.parse(
       await docker([
@@ -221,7 +238,9 @@ try {
     requested.length > 1 ||
     (requested.length === 1 && !Object.hasOwn(images, requested[0]))
   ) {
-    throw new Error("Usage: npm run check:mysql -- [8.0|8.4]");
+    throw new Error(
+      `Usage: npm run check:mysql -- [${Object.keys(images).join("|")}]`,
+    );
   }
   for (const [branch, image] of Object.entries(images)) {
     if (requested.length === 0 || requested[0] === branch)

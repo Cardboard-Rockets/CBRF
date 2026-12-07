@@ -64,6 +64,27 @@ export interface ImportPlan {
   ): Promise<PlanFreshness>;
   dispose(): Promise<void>;
 }
+const executionPlans = new WeakMap<
+  ImportPlan,
+  (
+    adapter: PlannerAdapter,
+    created: readonly string[],
+    signal?: AbortSignal,
+  ) => Promise<PlanFreshness>
+>();
+/** Executor boundary: objects imitating a ready plan are never accepted. */
+export function isPreparedImportPlan(plan: ImportPlan): boolean {
+  return executionPlans.has(plan);
+}
+export async function checkExecutionFreshness(
+  plan: ImportPlan,
+  adapter: PlannerAdapter,
+  created: readonly string[],
+  signal?: AbortSignal,
+): Promise<PlanFreshness> {
+  const verify = executionPlans.get(plan);
+  return verify ? verify(adapter, created, signal) : { status: "unverifiable" };
+}
 const origin = pointSpan({ line: 1, column: 1, byteOffset: 0 });
 const fold = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 function abort(signal?: AbortSignal): void {
@@ -408,6 +429,58 @@ export async function planImportFile(
     const readyDocument = document;
     const readyResolved = resolved;
     const createOrder = frozen([...dependency.createOrder]);
+    async function verifyFreshness(
+      current: PlannerAdapter,
+      created: readonly string[],
+      s?: AbortSignal,
+    ): Promise<PlanFreshness> {
+      abort(s);
+      if (disposed) return { status: "unverifiable" };
+      try {
+        if ((await fileHash(path, s)) !== sourceFingerprint)
+          return { status: "source-changed" };
+        if (
+          (await recordsHash(readyDocument.spool.records(s), s)) !==
+            spoolFingerprint ||
+          (await recordsHash(readyResolved.records(s), s)) !==
+            resolvedFingerprint ||
+          (await recordsHash(readyDependency.records(s), s)) !==
+            orderedFingerprint
+        )
+          return { status: "source-changed" };
+        if (
+          current.database !== database ||
+          JSON.stringify(current.server) !== settings ||
+          !(await current.checkDatabase(s))
+        )
+          return { status: "schema-changed" };
+        const expected = new Set(created.map(tableKey));
+        for (const [name, fingerprint] of snapshots) {
+          abort(s);
+          const metadata = await current.table(name, s);
+          if (expected.has(tableKey(name))) {
+            const planned = tables.find(
+              (t) => tableKey(t.name) === tableKey(name),
+            );
+            if (
+              fingerprint !== "missing" ||
+              !planned ||
+              planned.status !== "missing" ||
+              !metadata ||
+              !compareTable(planned.definition, metadata).equivalent
+            )
+              return { status: "schema-changed" };
+            expected.delete(tableKey(name));
+          } else if (schemaHash(metadata) !== fingerprint)
+            return { status: "schema-changed" };
+        }
+        if (expected.size) return { status: "schema-changed" };
+        return { status: "current" };
+      } catch {
+        abort(s);
+        return { status: "unverifiable" };
+      }
+    }
     const plan: ImportPlan = {
       id,
       status: "ready",
@@ -422,39 +495,11 @@ export async function planImportFile(
           yield record as PlannedRecord;
       },
       async checkFreshness(current = adapter, s) {
-        abort(s);
-        if (disposed) return { status: "unverifiable" };
-        try {
-          if ((await fileHash(path, s)) !== sourceFingerprint)
-            return { status: "source-changed" };
-          if (
-            (await recordsHash(readyDocument.spool.records(s), s)) !==
-              spoolFingerprint ||
-            (await recordsHash(readyResolved.records(s), s)) !==
-              resolvedFingerprint ||
-            (await recordsHash(readyDependency.records(s), s)) !==
-              orderedFingerprint
-          )
-            return { status: "source-changed" };
-          if (
-            current.database !== database ||
-            JSON.stringify(current.server) !== settings ||
-            !(await current.checkDatabase(s))
-          )
-            return { status: "schema-changed" };
-          for (const [name, fingerprint] of snapshots) {
-            abort(s);
-            if (schemaHash(await current.table(name, s)) !== fingerprint)
-              return { status: "schema-changed" };
-          }
-          return { status: "current" };
-        } catch {
-          abort(s);
-          return { status: "unverifiable" };
-        }
+        return verifyFreshness(current, [], s);
       },
       dispose,
     };
+    executionPlans.set(plan, verifyFreshness);
     return Object.freeze(plan);
   } catch (error) {
     await dispose();

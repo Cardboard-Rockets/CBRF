@@ -1,0 +1,231 @@
+import { CbrfError, pointSpan, type Diagnostic } from "./model.js";
+import type { Definition } from "./parser.js";
+import {
+  isPreparedImportPlan,
+  checkExecutionFreshness,
+  type ImportPlan,
+  type PlannedRecord,
+  type PlannedTable,
+  type PlannerAdapter,
+} from "./planner.js";
+import { generateCreateTable } from "./ddl-generator.js";
+
+export interface ImportSession {
+  readonly adapter: PlannerAdapter;
+  preflight(tables: readonly PlannedTable[]): Promise<void>;
+  createTable(definition: Definition): Promise<void>;
+  begin(tables: readonly PlannedTable[]): Promise<void>;
+  insert(record: PlannedRecord, definition: Definition): Promise<number | void>;
+  commit(): Promise<void>;
+  rollback(): Promise<void>;
+  cancelActive(): Promise<void>;
+  close(): Promise<void>;
+}
+export type ImportStatus =
+  "SUCCESS" | "FAILED" | "CANCELLED" | "OUTCOME_UNKNOWN";
+export type ImportPhase =
+  | "checking"
+  | "creating"
+  | "importing"
+  | "cancelling"
+  | "committing"
+  | "rolling-back"
+  | "complete";
+export interface ImportResult {
+  status: ImportStatus;
+  transaction: "not-started" | "committed" | "rolled-back" | "unknown";
+  attemptedRecords: number;
+  insertedRecords: number;
+  persistedRecords: number | null;
+  createdTables: string[];
+  uncertainCreatedTables: string[];
+  diagnostics: Diagnostic[];
+  warnings: string[];
+}
+export interface ImportOptions {
+  signal?: AbortSignal;
+  batchSize?: number;
+  onPhase?: (phase: ImportPhase) => void;
+}
+const origin = pointSpan({ line: 1, column: 1, byteOffset: 0 });
+const failure = (code: string) => new CbrfError(code, origin, "semantic");
+const lost = (error: unknown): boolean =>
+  !!error &&
+  typeof error === "object" &&
+  "connectionLost" in error &&
+  error.connectionLost === true;
+/** Owns the supplied operation session and prepared plan, including all error paths. */
+export async function executeImport(
+  plan: ImportPlan,
+  session: ImportSession,
+  options: ImportOptions = {},
+): Promise<ImportResult> {
+  const result: ImportResult = {
+    status: "FAILED",
+    transaction: "not-started",
+    attemptedRecords: 0,
+    insertedRecords: 0,
+    persistedRecords: 0,
+    createdTables: [],
+    uncertainCreatedTables: [],
+    diagnostics: [],
+    warnings: [],
+  };
+  let phase: ImportPhase = "checking";
+  let cancelling = !!options.signal?.aborted;
+  let transaction = false;
+  let commitStarted = false;
+  let cancellation: Promise<void> | undefined;
+  const notify = (next: ImportPhase) => {
+    phase = next;
+    try {
+      options.onPhase?.(next);
+    } catch {
+      /* Observers cannot change transaction control. */
+    }
+  };
+  const cancel = () => {
+    if (commitStarted || phase === "complete") return;
+    cancelling = true;
+    notify("cancelling");
+    cancellation ??= session.cancelActive().catch(() => {});
+  };
+  const checkCancelled = () => {
+    if (cancelling || (options.signal?.aborted && !commitStarted))
+      throw failure("CANCELLED");
+  };
+  const checkFresh = async () => {
+    const freshness = await checkExecutionFreshness(
+      plan,
+      session.adapter,
+      result.createdTables,
+    );
+    if (freshness.status !== "current")
+      throw failure(
+        freshness.status === "source-changed" ? "INPUT_CHANGED" : "PLAN_STALE",
+      );
+    checkCancelled();
+  };
+  options.signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    notify("checking");
+    checkCancelled();
+    if (!isPreparedImportPlan(plan) || plan.status !== "ready")
+      throw failure("INVALID_IMPORT_PLAN");
+    const batchSize = options.batchSize ?? 256;
+    if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 4096)
+      throw failure("INVALID_IMPORT_PLAN");
+    // Reject unsupported modes before CREATE or any transaction work; no records are buffered.
+    for await (const record of plan.records()) {
+      checkCancelled();
+      if (record.selection.mode !== "strict")
+        throw failure("UNSUPPORTED_IMPORT_MODE");
+    }
+    for (const name of plan.createOrder) {
+      const table = plan.tables.find(
+        (t) => t.name === name && t.status === "missing",
+      );
+      if (!table) throw failure("INVALID_IMPORT_PLAN");
+      generateCreateTable(session.adapter.database, table.definition);
+    }
+    await checkFresh();
+    await session.preflight(plan.tables);
+    checkCancelled();
+    for (const name of plan.createOrder) {
+      await checkFresh();
+      notify("creating");
+      const table = plan.tables.find((t) => t.name === name)!;
+      try {
+        await session.createTable(table.definition);
+        result.createdTables.push(name);
+      } catch (error) {
+        if (lost(error)) result.uncertainCreatedTables.push(name);
+        throw error;
+      }
+      checkCancelled();
+    }
+    await checkFresh();
+    checkCancelled();
+    // Mark before BEGIN: a lost response must never be treated as proof of no transaction.
+    transaction = true;
+    await session.begin(plan.tables);
+    await checkFresh();
+    notify("importing");
+    let inBatch = 0;
+    for await (const record of plan.records()) {
+      checkCancelled();
+      const table = plan.tables.find(
+        (t) =>
+          t.name === record.selection.table ||
+          (session.adapter.server?.lowerCaseTableNames &&
+            t.name.toLowerCase() === record.selection.table.toLowerCase()),
+      );
+      if (!table) throw failure("INVALID_IMPORT_PLAN");
+      result.attemptedRecords++;
+      const inserted = await session.insert(record, table.definition);
+      result.insertedRecords += inserted ?? 1;
+      checkCancelled();
+      if (++inBatch === batchSize) {
+        inBatch = 0;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    }
+    checkCancelled();
+    // No observable cancellation window after commitStarted; callbacks may request abort safely.
+    commitStarted = true;
+    notify("committing");
+    try {
+      await session.commit();
+    } catch (error) {
+      result.status = "OUTCOME_UNKNOWN";
+      result.transaction = "unknown";
+      result.persistedRecords = null;
+      throw error;
+    }
+    transaction = false;
+    result.status = "SUCCESS";
+    result.transaction = "committed";
+    result.persistedRecords = result.insertedRecords;
+  } catch (error) {
+    if (error instanceof CbrfError) result.diagnostics.push(error.diagnostic);
+    else result.diagnostics.push(failure("IMPORT_FAILED").diagnostic);
+    if (transaction && !commitStarted) {
+      await cancellation;
+      notify("rolling-back");
+      try {
+        await session.rollback();
+        transaction = false;
+        result.transaction = "rolled-back";
+        result.persistedRecords = 0;
+        result.status = cancelling ? "CANCELLED" : "FAILED";
+      } catch {
+        result.status = "OUTCOME_UNKNOWN";
+        result.transaction = "unknown";
+        result.persistedRecords = null;
+      }
+    } else if (!commitStarted)
+      result.status = cancelling ? "CANCELLED" : "FAILED";
+    if (result.status === "OUTCOME_UNKNOWN")
+      result.warnings.push("MANUAL_DATABASE_VERIFICATION_REQUIRED");
+  } finally {
+    options.signal?.removeEventListener("abort", cancel);
+    await cancellation;
+    try {
+      await session.close();
+    } catch {
+      result.warnings.push("RESOURCE_CLEANUP_FAILED");
+    }
+    try {
+      await plan.dispose();
+    } catch {
+      result.warnings.push("RESOURCE_CLEANUP_FAILED");
+    }
+    if (
+      result.status !== "SUCCESS" &&
+      (result.createdTables.length || result.uncertainCreatedTables.length)
+    )
+      result.warnings.push("CREATED_TABLES_REMAIN_AFTER_FAILURE");
+    notify("complete");
+  }
+  return result;
+}

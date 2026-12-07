@@ -7,8 +7,6 @@ import { fallbackLocale, supportedLocales } from "@cbrf-local/i18n";
 
 const root = new URL("../", import.meta.url);
 const workspaces = [
-  ["apps/cli", "cli", ["core", "i18n"]],
-  ["apps/desktop", "desktop", ["core", "i18n", "ui"]],
   ["apps/vscode", "vscode", ["core", "i18n", "ui"]],
   ["packages/core", "core", ["shared", "i18n"]],
   ["packages/i18n", "i18n", []],

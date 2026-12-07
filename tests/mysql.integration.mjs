@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { registerExecutorTests } from "./executor-real.integration.mjs";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,8 @@ import { analyzeDependencies } from "../packages/core/dist/dependency.js";
 import {
   MySQLAdapter,
   planImportFile,
+  executeImport,
+  MySQLImportSession,
   compareTable,
   parseBytes,
 } from "../packages/core/dist/index.js";
@@ -516,4 +519,89 @@ test("planner server conversion checks categorical collation and charset loss re
     false,
   );
   assert.deepEqual(await snapshot(), before);
+});
+
+async function runStrictFixture(name, content, configure) {
+  const directory = await mkdtemp(join(tmpdir(), "cbrf-executor-integration-"));
+  const path = join(directory, "input.cbrf");
+  let plan, session;
+  try {
+    await writeFile(path, database + "\n" + content);
+    plan = await planImportFile(path, adapter);
+    assert.equal(plan.status, "ready", JSON.stringify(plan.diagnostics));
+    session = await MySQLImportSession.connect(options);
+    await configure?.({ path, plan, session });
+    return await executeImport(plan, session);
+  } finally {
+    await session?.close();
+    await plan?.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+test("strict executor creates dependent tables and commits all rows", async () => {
+  const result = await runStrictFixture(
+    "success",
+    '@exec_parent\n|id INT PRIMARY KEY\n---\n@exec_child\n|id INT PRIMARY KEY\n|pid INT\n|FOREIGN KEY (pid) REFERENCES exec_parent(id)\n---\n|exec_child|\n|id\n|pid\n---\n!"2"\n!"1"\n---\n|exec_parent|\n|id\n---\n!"1"\n---\n',
+  );
+  assert.equal(result.status, "SUCCESS", JSON.stringify(result));
+  assert.equal(result.persistedRecords, 2);
+  assert.deepEqual(result.createdTables, ["exec_parent", "exec_child"]);
+  assert.ok(!result.warnings.includes("CREATED_TABLES_REMAIN_AFTER_FAILURE"));
+  const [rows] = await admin.query("SELECT id,pid FROM exec_child");
+  assert.equal(rows.length, 1);
+});
+test("strict executor rolls back rows across tables after UNIQUE failure and retains DDL", async () => {
+  const result = await runStrictFixture(
+    "rollback",
+    '@exec_rollback_a\n|id INT PRIMARY KEY\n---\n@exec_rollback_b\n|id INT PRIMARY KEY\n---\n|exec_rollback_a|\n|id\n---\n!"1"\n---\n|exec_rollback_b|\n|id\n---\n!"2"\n---\n!"2"\n---\n',
+  );
+  assert.equal(result.status, "FAILED");
+  assert.equal(result.transaction, "rolled-back");
+  assert.equal(result.persistedRecords, 0);
+  for (const table of ["exec_rollback_a", "exec_rollback_b"]) {
+    const [rows] = await admin.query("SELECT COUNT(*) AS n FROM ??", [table]);
+    assert.equal(rows[0].n, 0);
+  }
+});
+test("strict executor rejects skip before CREATE and rejects changed source", async () => {
+  const skipped = await runStrictFixture(
+    "skip",
+    '@exec_skip\n|id INT\n---\n|exec_skip|?\n|id\n---\n!"1"\n---\n',
+  );
+  assert.equal(skipped.status, "FAILED");
+  assert.equal(await adapter.table("exec_skip"), undefined);
+  const stale = await runStrictFixture(
+    "stale",
+    '@exec_stale\n|id INT\n---\n|exec_stale|\n|id\n---\n!"1"\n---\n',
+    async ({ path }) => writeFile(path, "changed"),
+  );
+  assert.equal(stale.status, "FAILED");
+  assert.equal(await adapter.table("exec_stale"), undefined);
+});
+test("strict executor preserves first CREATE when second CREATE fails", async () => {
+  const result = await runStrictFixture(
+    "ddlpartial",
+    '@exec_ddl_first\n|id INT\n---\n@exec_ddl_second\n|body VARCHAR(2000) PRIMARY KEY\n---\n|exec_ddl_first|\n|id\n---\n!"1"\n---\n',
+  );
+  assert.equal(result.status, "FAILED");
+  assert.ok(result.createdTables.includes("exec_ddl_first"));
+  assert.ok(await adapter.table("exec_ddl_first"));
+  assert.equal(await adapter.table("exec_ddl_second"), undefined);
+});
+test("strict executor rolls back CHECK failure", async () => {
+  const result = await runStrictFixture(
+    "check",
+    '@exec_check\n|id INT PRIMARY KEY\n|CHECK (id > 0)\n---\n|exec_check|\n|id\n---\n!"1"\n---\n!"-1"\n---\n',
+  );
+  assert.equal(result.status, "FAILED");
+  assert.equal(result.persistedRecords, 0);
+  const [rows] = await admin.query("SELECT COUNT(*) AS n FROM exec_check");
+  assert.equal(rows[0].n, 0);
+});
+
+registerExecutorTests({
+  getAdmin: () => admin,
+  getAdapter: () => adapter,
+  options,
+  database,
 });

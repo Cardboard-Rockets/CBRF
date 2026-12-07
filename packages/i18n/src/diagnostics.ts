@@ -135,6 +135,39 @@ const diagnosticMessages: Readonly<
     ru: "Ресурс плана недоступен.",
     en: "Plan resource is unavailable.",
   },
+  INVALID_IMPORT_PLAN: {
+    ru: "Недействительный план импорта.",
+    en: "Invalid import plan.",
+  },
+  UNSUPPORTED_IMPORT_MODE: {
+    ru: "Режим импорта пока не поддерживается.",
+    en: "Import mode is not supported at this stage.",
+  },
+  PLAN_STALE: {
+    ru: "План устарел; требуется повторное планирование.",
+    en: "Plan is stale; replan before importing.",
+  },
+  IMPORT_FAILED: { ru: "Импорт не выполнен.", en: "Import failed." },
+  IMPORT_QUERY_FAILED: {
+    ru: "Запрос импорта не выполнен.",
+    en: "Import query failed.",
+  },
+  IMPORT_SAFETY_UNCONFIRMED: {
+    ru: "Безопасность изменений не подтверждена.",
+    en: "Safety of changes could not be confirmed.",
+  },
+  IMPORT_SESSION_BUSY: {
+    ru: "Сессия импорта занята.",
+    en: "Import session is busy.",
+  },
+  IMPORT_DDL_IN_TRANSACTION: {
+    ru: "DDL недопустим внутри транзакции данных.",
+    en: "DDL is not allowed in the data transaction.",
+  },
+  IMPORT_MODE_UNSUPPORTED: {
+    ru: "Режим импорта не поддерживается.",
+    en: "Import mode is unsupported.",
+  },
   CANCELLED: { ru: "Операция отменена.", en: "Operation cancelled." },
 });
 

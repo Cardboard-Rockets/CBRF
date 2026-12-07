@@ -78,3 +78,5 @@
 Диагностики этапа 06: `CIRCULAR_DEPENDENCY` — доказанный неразрешимый цикл; `DEPENDENCY_VALUE_UNKNOWN` — зависимость невозможно разрешить до записи; `MISSING_PARENT_RECORD` — родитель отсутствует; `TABLE_NOT_FOUND` — таблица отсутствует и не определена в документе. Сообщения RU/EN в общем каталоге; значения записей не включаются.
 
 Диагностики этапа 07: INPUT_CHANGED — вход изменился при подготовке; PLAN_RESOURCE_UNAVAILABLE — необходимый ресурс плана недоступен. Сообщения RU/EN безопасны и не содержат записей или локальных путей.
+
+Этап 08 добавляет INVALID_IMPORT_PLAN, UNSUPPORTED_IMPORT_MODE, PLAN_STALE, IMPORT_FAILED, IMPORT_QUERY_FAILED, IMPORT_SAFETY_UNCONFIRMED, IMPORT_SESSION_BUSY, IMPORT_DDL_IN_TRANSACTION, IMPORT_MODE_UNSUPPORTED. Каталог RU/EN не содержит SQL, паролей и значений записей. OUTCOME_UNKNOWN — отдельный исход, не подтверждение отката.

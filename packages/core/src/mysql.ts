@@ -1,10 +1,13 @@
 import { dependencyCast, metadataDefinition } from "./dependency-mysql.js";
 import type { Definition } from "./parser.js";
 import type { DdlNode } from "./ddl.js";
+import type { PlannedTable, PlannedRecord } from "./planner.js";
+import { generateCreateTable } from "./ddl-generator.js";
 import mysql, {
   type Connection,
   type ConnectionOptions,
   type RowDataPacket,
+  type ResultSetHeader,
 } from "mysql2";
 import { TLSSocket, checkServerIdentity } from "node:tls";
 import { CbrfError, pointSpan } from "./model.js";
@@ -194,6 +197,23 @@ export class MySQLAdapter {
       if (connection) terminate(connection);
       if (error instanceof CbrfError) throw error;
       throw failure(config.ssl ? "TLS_ERROR" : "MYSQL_CONNECTION_ERROR");
+    }
+  }
+  static async openImportSession(
+    options: MySQLOptions,
+  ): Promise<MySQLImportSession> {
+    const adapter = await MySQLAdapter.connect(options);
+    const session = new MySQLImportSession(
+      adapter,
+      adapter.#connection,
+      options,
+    );
+    try {
+      await session.initialize();
+      return session;
+    } catch (error) {
+      await session.close();
+      throw error;
     }
   }
   async #rows(
@@ -681,5 +701,341 @@ export class MySQLAdapter {
     } catch {
       terminate(this.#connection);
     }
+  }
+}
+
+/** Safe failure metadata only; mysql2's raw message/query/values are never retained. */
+export class ImportSessionError extends CbrfError {
+  readonly connectionLost: boolean;
+  readonly serverCode: string | undefined;
+  constructor(code: string, lost = false, serverCode?: string) {
+    super(code, origin, "semantic");
+    this.connectionLost = lost;
+    this.serverCode = serverCode;
+  }
+}
+const importError = (error: unknown): ImportSessionError => {
+  if (error instanceof ImportSessionError) return error;
+  const raw = error as { code?: string; fatal?: boolean };
+  const lost =
+    raw?.fatal === true ||
+    [
+      "PROTOCOL_CONNECTION_LOST",
+      "ECONNRESET",
+      "EPIPE",
+      "ETIMEDOUT",
+      "PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR",
+      "PROTOCOL_ENQUEUE_AFTER_QUIT",
+    ].includes(raw?.code ?? "");
+  const known = [
+    "ER_DUP_ENTRY",
+    "ER_NO_REFERENCED_ROW_2",
+    "ER_ROW_IS_REFERENCED_2",
+    "ER_CHECK_CONSTRAINT_VIOLATED",
+    "ER_LOCK_DEADLOCK",
+    "ER_LOCK_WAIT_TIMEOUT",
+    "ER_QUERY_INTERRUPTED",
+    "ER_TABLE_EXISTS_ERROR",
+    "ER_BAD_NULL_ERROR",
+    "ER_NO_DEFAULT_FOR_FIELD",
+    "ER_TRUNCATED_WRONG_VALUE",
+    "ER_TRUNCATED_WRONG_VALUE_FOR_FIELD",
+    "ER_DATA_TOO_LONG",
+    "WARN_DATA_TRUNCATED",
+    "ER_WARN_DATA_OUT_OF_RANGE",
+  ];
+  return new ImportSessionError(
+    "IMPORT_QUERY_FAILED",
+    lost,
+    known.includes(raw?.code ?? "") ? raw.code : undefined,
+  );
+};
+const identifierPattern = "(?:`(?:``|[^`])+`|[A-Za-z_][A-Za-z0-9_$]*)";
+const decodedIdentifier = (name: string) =>
+  name.startsWith("`") ? name.slice(1, -1).replaceAll("``", "`") : name;
+/** Deliberately small, provable trigger effects. Routines/dynamic SQL/unknown statements are rejected. */
+export function safeTriggerTarget(
+  body: string,
+  database: string,
+): { database: string; table: string } | null | undefined {
+  const atom = `(?:NEW\\.${identifierPattern}|NULL|[+-]?[0-9]+(?:\\.[0-9]+)?)`;
+  if (
+    new RegExp(
+      `^\\s*SET\\s+NEW\\.${identifierPattern}\\s*=\\s*${atom}\\s*;?\\s*$`,
+      "i",
+    ).test(body)
+  )
+    return null;
+  const insert = new RegExp(
+    `^\\s*INSERT\\s+INTO\\s+(${identifierPattern})(?:\\.(${identifierPattern}))?\\s*\\(\\s*${identifierPattern}(?:\\s*,\\s*${identifierPattern})*\\s*\\)\\s*VALUES\\s*\\(\\s*${atom}(?:\\s*,\\s*${atom})*\\s*\\)\\s*;?\\s*$`,
+    "i",
+  ).exec(body);
+  if (!insert) return undefined;
+  return {
+    database: insert[2] ? decodedIdentifier(insert[1]!) : database,
+    table: decodedIdentifier(insert[2] ?? insert[1]!),
+  };
+}
+/** Dedicated strict-import connection; no arbitrary SQL execution capability is exposed. */
+export class MySQLImportSession {
+  readonly adapter: MySQLAdapter;
+  #connection: Connection;
+  #options: MySQLOptions | undefined;
+  #active: { token: number; settled: Promise<unknown> } | undefined;
+  #sequence = 0;
+  #closed = false;
+  #transaction = false;
+  #committing = false;
+  #cancelRequested = false;
+  #safetyTables: { database: string; table: string }[] = [];
+  #threadId: number;
+  constructor(
+    adapter: MySQLAdapter,
+    connection: Connection,
+    options: MySQLOptions,
+  ) {
+    this.adapter = adapter;
+    this.#connection = connection;
+    this.#options = {
+      ...options,
+      ...(options.tls ? { tls: { ...options.tls } } : {}),
+    };
+    this.#threadId = connection.threadId;
+  }
+  static connect(options: MySQLOptions): Promise<MySQLImportSession> {
+    return MySQLAdapter.openImportSession(options);
+  }
+  async initialize(): Promise<void> {
+    const modes = new Set(
+      this.adapter.server.sqlMode.split(",").filter(Boolean),
+    );
+    modes.add("STRICT_ALL_TABLES");
+    modes.add("NO_BACKSLASH_ESCAPES");
+    await this.#query("SET SESSION sql_mode = ?", [[...modes].join(",")]);
+    await this.#query("SET SESSION time_zone = '+00:00'");
+    const row = (
+      await this.#query<RowDataPacket[]>(
+        "SELECT @@foreign_key_checks AS fk, CONNECTION_ID() AS id",
+      )
+    )[0];
+    if (Number(row?.fk) !== 1 || Number(row?.id) !== this.#threadId)
+      throw new ImportSessionError("IMPORT_SAFETY_UNCONFIRMED");
+  }
+  async #query<T = ResultSetHeader>(
+    sql: string,
+    values: (string | number | Buffer | null)[] = [],
+  ): Promise<T> {
+    if (this.#closed) throw new ImportSessionError("IMPORT_QUERY_FAILED", true);
+    if (this.#cancelRequested && sql !== "ROLLBACK")
+      throw new ImportSessionError("CANCELLED");
+    if (this.#active) throw new ImportSessionError("IMPORT_SESSION_BUSY");
+    const token = ++this.#sequence;
+    const work = values.length
+      ? this.#connection.promise().execute(sql, values)
+      : this.#connection.promise().query(sql);
+    const pending = work.then(([result]) => result as T);
+    this.#active = { token, settled: pending };
+    try {
+      return await pending;
+    } catch (error) {
+      throw importError(error);
+    } finally {
+      if (this.#active?.token === token) this.#active = undefined;
+    }
+  }
+  /** Inspect every potential changed object, including conservatively traversed cascade targets. */
+  async preflight(tables: readonly PlannedTable[]): Promise<void> {
+    const pending = tables.map((t) => ({
+      database: this.adapter.database,
+      table: t.name,
+    }));
+    const seen = new Set<string>();
+    this.#safetyTables = [];
+    while (pending.length) {
+      const target = pending.shift()!;
+      const key = JSON.stringify([target.database, target.table]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rows = await this.#query<RowDataPacket[]>(
+        "SELECT ENGINE,TABLE_TYPE FROM information_schema.TABLES WHERE BINARY TABLE_SCHEMA=BINARY ? AND BINARY TABLE_NAME=BINARY ?",
+        [target.database, target.table],
+      );
+      if (!rows.length) {
+        const local = tables.find(
+          (t) =>
+            t.name === target.table &&
+            target.database === this.adapter.database &&
+            t.status === "missing",
+        );
+        if (!local) throw new ImportSessionError("IMPORT_SAFETY_UNCONFIRMED");
+        continue;
+      }
+      if (rows[0]!.ENGINE !== "InnoDB" || rows[0]!.TABLE_TYPE !== "BASE TABLE")
+        throw new ImportSessionError("IMPORT_SAFETY_UNCONFIRMED");
+      this.#safetyTables.push(target);
+      const identity = (
+        await this.#query<RowDataPacket[]>(
+          "SELECT CONCAT(CHAR(39),SUBSTRING_INDEX(CURRENT_USER(),'@',1),CHAR(39),'@',CHAR(39),SUBSTRING_INDEX(CURRENT_USER(),'@',-1),CHAR(39)) AS grantee",
+        )
+      )[0];
+      const privilege = await this.#query<RowDataPacket[]>(
+        "SELECT PRIVILEGE_TYPE FROM information_schema.USER_PRIVILEGES WHERE BINARY GRANTEE=BINARY ? AND PRIVILEGE_TYPE='TRIGGER' UNION ALL SELECT PRIVILEGE_TYPE FROM information_schema.SCHEMA_PRIVILEGES WHERE BINARY GRANTEE=BINARY ? AND BINARY TABLE_SCHEMA=BINARY ? AND PRIVILEGE_TYPE='TRIGGER' UNION ALL SELECT PRIVILEGE_TYPE FROM information_schema.TABLE_PRIVILEGES WHERE BINARY GRANTEE=BINARY ? AND BINARY TABLE_SCHEMA=BINARY ? AND BINARY TABLE_NAME=BINARY ? AND PRIVILEGE_TYPE='TRIGGER'",
+        [
+          String(identity!.grantee),
+          String(identity!.grantee),
+          target.database,
+          String(identity!.grantee),
+          target.database,
+          target.table,
+        ],
+      );
+      if (!privilege.length)
+        throw new ImportSessionError("IMPORT_SAFETY_UNCONFIRMED");
+      const triggers = await this.#query<RowDataPacket[]>(
+        "SELECT ACTION_STATEMENT FROM information_schema.TRIGGERS WHERE BINARY EVENT_OBJECT_SCHEMA=BINARY ? AND BINARY EVENT_OBJECT_TABLE=BINARY ?",
+        [target.database, target.table],
+      );
+      for (const trigger of triggers) {
+        const indirect = safeTriggerTarget(
+          String(trigger.ACTION_STATEMENT),
+          target.database,
+        );
+        if (indirect === undefined)
+          throw new ImportSessionError("IMPORT_SAFETY_UNCONFIRMED");
+        if (indirect) pending.push(indirect);
+      }
+      const cascades = await this.#query<RowDataPacket[]>(
+        "SELECT CONSTRAINT_SCHEMA AS db,TABLE_NAME AS tbl FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE BINARY UNIQUE_CONSTRAINT_SCHEMA=BINARY ? AND BINARY REFERENCED_TABLE_NAME=BINARY ? AND (UPDATE_RULE IN ('CASCADE','SET NULL') OR DELETE_RULE IN ('CASCADE','SET NULL'))",
+        [target.database, target.table],
+      );
+      for (const row of cascades)
+        pending.push({ database: String(row.db), table: String(row.tbl) });
+    }
+  }
+  async createTable(definition: Definition): Promise<void> {
+    if (this.#transaction)
+      throw new ImportSessionError("IMPORT_DDL_IN_TRANSACTION");
+    await this.#query(generateCreateTable(this.adapter.database, definition));
+  }
+  async begin(tables: readonly PlannedTable[]): Promise<void> {
+    if (this.#transaction) throw new ImportSessionError("IMPORT_SESSION_BUSY");
+    await this.#query("START TRANSACTION");
+    this.#transaction = true;
+    await this.preflight(tables);
+    // Lock the transitive closure to a fixed point: a trigger may have changed before its first lock.
+    const locked = new Set<string>();
+    while (true) {
+      let added = false;
+      for (const target of this.#safetyTables) {
+        const key = JSON.stringify([target.database, target.table]);
+        if (locked.has(key)) continue;
+        await this.#query(
+          `SELECT 1 FROM ${quoteIdentifier(target.database)}.${quoteIdentifier(target.table)} LIMIT 0 FOR SHARE`,
+        );
+        locked.add(key);
+        added = true;
+      }
+      await this.preflight(tables);
+      if (
+        !added ||
+        this.#safetyTables.every((target) =>
+          locked.has(JSON.stringify([target.database, target.table])),
+        )
+      )
+        break;
+    }
+  }
+  async insert(record: PlannedRecord, definition: Definition): Promise<number> {
+    if (!this.#transaction || this.#committing)
+      throw new ImportSessionError("IMPORT_SESSION_BUSY");
+    if (
+      record.selection.mode !== "strict" ||
+      !Array.isArray(record.selection.columns)
+    )
+      throw new ImportSessionError("IMPORT_MODE_UNSUPPORTED");
+    const columns = record.selection.columns;
+    if (columns.length !== record.values.length)
+      throw new ImportSessionError("VALUE_COUNT_MISMATCH");
+    const values: (string | number | Buffer | null)[] = [];
+    const placeholders = record.values.map((value, i) => {
+      if (value.kind === "default") return "DEFAULT";
+      if (value.kind === "null") {
+        values.push(null);
+        return "?";
+      }
+      if (value.kind !== "string")
+        throw new ImportSessionError("VALUE_CONVERSION_ERROR");
+      const column = definition.elements.find(
+        (e): e is Extract<DdlNode, { kind: "column" }> =>
+          e.kind === "column" &&
+          e.name.toLowerCase() === columns[i]!.toLowerCase(),
+      );
+      if (!column) throw new ImportSessionError("COLUMN_NOT_FOUND");
+      if (
+        /^(BINARY|VARBINARY|TINYBLOB|BLOB|MEDIUMBLOB|LONGBLOB)$/.test(
+          column.type.name,
+        )
+      )
+        values.push(Buffer.from(value.value, "base64"));
+      else if (column.type.name === "BIT") {
+        values.push(BigInt("0b" + value.value).toString());
+        return "CAST(? AS UNSIGNED)";
+      } else values.push(value.value);
+      return "?";
+    });
+    const result = await this.#query<ResultSetHeader>(
+      `INSERT INTO ${quoteIdentifier(this.adapter.database)}.${quoteIdentifier(record.selection.table)} (${columns.map(quoteIdentifier).join(",")}) VALUES (${placeholders.join(",")})`,
+      values,
+    );
+    if (result.warningStatus)
+      throw new ImportSessionError("VALUE_CONVERSION_ERROR");
+    return result.affectedRows;
+  }
+  async commit(): Promise<void> {
+    this.#committing = true;
+    await this.#query("COMMIT");
+    this.#transaction = false;
+  }
+  async rollback(): Promise<void> {
+    await this.#query("ROLLBACK");
+    this.#transaction = false;
+  }
+  async cancelActive(): Promise<void> {
+    if (this.#committing) return;
+    this.#cancelRequested = true;
+    const active = this.#active;
+    if (!active) return;
+    let control: MySQLImportSession | undefined;
+    try {
+      if (
+        !this.#options ||
+        !Number.isSafeInteger(this.#threadId) ||
+        this.#threadId <= 0
+      )
+        return;
+      control = await MySQLImportSession.connect(this.#options);
+      const own = await control.#query<RowDataPacket[]>(
+        "SELECT ID FROM information_schema.PROCESSLIST WHERE ID=? AND USER=SUBSTRING_INDEX(CURRENT_USER(),'@',1)",
+        [this.#threadId],
+      );
+      if (
+        this.#active?.token === active.token &&
+        own.length === 1 &&
+        !this.#committing
+      )
+        await control.#query(`KILL QUERY ${this.#threadId}`);
+    } catch {
+      /* No administrative privilege is required; safely wait if control is unavailable. */
+    } finally {
+      await control?.close();
+      await active.settled.catch(() => {});
+    }
+  }
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    if (this.#active) await this.#active.settled.catch(() => {});
+    this.#closed = true;
+    this.#options = undefined;
+    await this.adapter.close();
   }
 }

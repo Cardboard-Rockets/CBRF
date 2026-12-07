@@ -21,12 +21,15 @@ const orderedUnique = (names: readonly string[]) => [...new Set(names)].sort();
 
 export type ExportMode = "structure" | "data" | "both";
 export type ExportDependencyPolicy = "include" | "exclude";
+export type ExportPhase = "checking" | "exporting" | "publishing";
 export interface ExportOptions {
   mode: ExportMode;
   tables?: readonly string[];
   dependencyPolicy?: ExportDependencyPolicy;
   overwrite?: boolean;
   signal?: AbortSignal;
+  beforePublish?: () => Promise<void>;
+  onProgress?: (phase: ExportPhase, rows: number) => void;
 }
 
 export interface ExportTable {
@@ -63,6 +66,7 @@ export type ExportResult =
       tables: string[];
       omittedDependencies: string[];
       rows: number;
+      tableRows: { name: string; rows: number }[];
     };
 
 export async function exportFile(
@@ -73,7 +77,17 @@ export async function exportFile(
   const { signal, mode } = options;
   let temporary: string | undefined;
   let handle: FileHandle | undefined;
+  let rows = 0;
+  const tableRows: { name: string; rows: number }[] = [];
+  const notify = (phase: ExportPhase) => {
+    try {
+      options.onProgress?.(phase, rows);
+    } catch {
+      /* Observers cannot change export control. */
+    }
+  };
   try {
+    notify("checking");
     aborted(signal);
     if (mode !== "structure" && mode !== "data" && mode !== "both")
       throw fail("EXPORT_OPTIONS_INVALID");
@@ -152,21 +166,28 @@ export async function exportFile(
       for (const table of tables)
         await write(exportDefinition(table.definition!));
     }
-    let rows = 0;
-    if (mode !== "structure") {
-      for (const table of tables) {
+    notify("exporting");
+    for (const table of tables) {
+      let count = 0;
+      if (mode !== "structure") {
         await write(exportSelection(table.name, table.columns));
         for await (const row of source.rows(table, signal)) {
           await write(exportRecord(row, table.columns.length));
           rows++;
+          count++;
+          if (rows % 256 === 0) notify("exporting");
         }
       }
+      tableRows.push({ name: table.name, rows: count });
     }
     await source.finish(signal);
     await handle.sync();
     await handle.close();
     handle = undefined;
     aborted(signal);
+    await options.beforePublish?.();
+    aborted(signal);
+    notify("publishing");
     // Atomic visibility. link is the no-clobber primitive, not a TOCTOU precheck.
     if (options.overwrite) await rename(temporary, target);
     else await link(temporary, target);
@@ -177,6 +198,7 @@ export async function exportFile(
       omittedDependencies:
         options.dependencyPolicy === "exclude" ? missing : [],
       rows,
+      tableRows,
     };
   } catch (error) {
     if (signal?.aborted) throw fail("CANCELLED");

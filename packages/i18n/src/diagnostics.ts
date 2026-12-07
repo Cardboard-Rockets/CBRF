@@ -164,6 +164,18 @@ const diagnosticMessages: Readonly<
     ru: "DDL недопустим внутри транзакции данных.",
     en: "DDL is not allowed in the data transaction.",
   },
+  OPERATION_FAILED: {
+    ru: "Операцию не удалось завершить.",
+    en: "The operation could not be completed.",
+  },
+  OPERATION_LOG_WRITE_FAILED: {
+    ru: "Не удалось сохранить отчёт операции.",
+    en: "The operation report could not be saved.",
+  },
+  OPERATION_JOURNAL_ERROR: {
+    ru: "Не удалось сохранить состояние операции для восстановления.",
+    en: "Operation state could not be saved for recovery.",
+  },
   VALIDATE_FILE_READ_FAILED: {
     ru: "Не удалось прочитать файл для автономной проверки.",
     en: "The file could not be read for offline validation.",

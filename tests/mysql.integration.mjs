@@ -18,6 +18,7 @@ import {
   exportFile,
   dryRunFile,
   dryRunMySQLFile,
+  runOperation,
   parseFile,
   compareTable,
   parseBytes,
@@ -1157,5 +1158,87 @@ test("Dry Run never returns a ready preview after its source changes", async () 
   } finally {
     await reader?.close();
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("operation coordinator journals before COMMIT and disables cancellation at the commit barrier", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cbrf-op-commit-"));
+  const file = join(dir, "input.cbrf");
+  try {
+    await writeFile(
+      file,
+      database +
+        '\n@op_commit\n|id INT PRIMARY KEY\n---\n|op_commit|\n|id\n---\n!"1"\n---\n',
+    );
+    const controller = new AbortController();
+    const journal = [];
+    let blockedCancellation = false;
+    const report = await runOperation(
+      { operation: "import", file, connection: options, confirmed: true },
+      {
+        signal: controller.signal,
+        journal: {
+          write: async (entry) => {
+            journal.push(entry.phase);
+          },
+        },
+        onProgress: (event) => {
+          if (event.phase === "committing") {
+            blockedCancellation =
+              !event.canCancel && journal.at(-1) === "commit-pending";
+            controller.abort();
+          }
+        },
+      },
+    );
+    assert.equal(report.status, "success", JSON.stringify(report));
+    assert.equal(report.transaction, "committed");
+    assert.equal(blockedCancellation, true);
+    assert.deepEqual(journal, [
+      "running",
+      "write-pending",
+      "commit-pending",
+      "finished",
+    ]);
+    assert.equal(report.counts.persisted, 1);
+    assert.equal(report.tables[0].persisted, 1);
+    const [rows] = await admin.query("SELECT COUNT(*) AS n FROM op_commit");
+    assert.equal(rows[0].n, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("failure to journal the commit rolls back data and reports leftover DDL", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cbrf-op-rollback-"));
+  const file = join(dir, "input.cbrf");
+  try {
+    await writeFile(
+      file,
+      database +
+        '\n@op_rollback\n|id INT PRIMARY KEY\n---\n|op_rollback|\n|id\n---\n!"1"\n---\n',
+    );
+    const report = await runOperation(
+      { operation: "import", file, connection: options, confirmed: true },
+      {
+        journal: {
+          write: async (entry) => {
+            if (entry.phase === "commit-pending")
+              throw new Error("private-journal-raw-error");
+          },
+        },
+      },
+    );
+    assert.equal(report.status, "failed", JSON.stringify(report));
+    assert.equal(report.transaction, "rolled-back");
+    assert.equal(report.diagnostics[0].code, "OPERATION_JOURNAL_ERROR");
+    assert.deepEqual(report.remainingTables, ["op_rollback"]);
+    assert.equal(report.counts.persisted, 0);
+    assert.equal(report.tables[0].persisted, 0);
+    assert.ok(!JSON.stringify(report).includes("private-journal-raw-error"));
+    const [rows] = await admin.query("SELECT COUNT(*) AS n FROM op_rollback");
+    assert.equal(rows[0].n, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

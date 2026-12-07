@@ -40,6 +40,20 @@ export type ImportPhase =
   | "committing"
   | "rolling-back"
   | "complete";
+export interface ImportTableOutcome {
+  name: string;
+  attempted: number;
+  inserted: number;
+  updated: number;
+  skipped: number;
+  unchanged: number;
+}
+
+export interface ImportProgress {
+  phase: ImportPhase;
+  processed: number;
+}
+
 export interface ImportResult {
   status: ImportStatus;
   transaction: "not-started" | "committed" | "rolled-back" | "unknown";
@@ -49,6 +63,7 @@ export interface ImportResult {
   updatedRecords: number;
   unchangedRecords: number;
   persistedRecords: number | null;
+  tableStats: ImportTableOutcome[];
   createdTables: string[];
   uncertainCreatedTables: string[];
   diagnostics: Diagnostic[];
@@ -58,6 +73,9 @@ export interface ImportOptions {
   signal?: AbortSignal;
   batchSize?: number;
   onPhase?: (phase: ImportPhase) => void;
+  onProgress?: (progress: ImportProgress) => void;
+  beforeCreate?: (name: string) => Promise<void>;
+  beforeCommit?: () => Promise<void>;
 }
 const origin = pointSpan({ line: 1, column: 1, byteOffset: 0 });
 const failure = (code: string) => new CbrfError(code, origin, "semantic");
@@ -81,6 +99,7 @@ export async function executeImport(
     updatedRecords: 0,
     unchangedRecords: 0,
     persistedRecords: 0,
+    tableStats: [],
     createdTables: [],
     uncertainCreatedTables: [],
     diagnostics: [],
@@ -95,6 +114,7 @@ export async function executeImport(
     phase = next;
     try {
       options.onPhase?.(next);
+      options.onProgress?.({ phase: next, processed: result.attemptedRecords });
     } catch {
       /* Observers cannot change transaction control. */
     }
@@ -127,6 +147,20 @@ export async function executeImport(
     checkCancelled();
     if (!isPreparedImportPlan(plan) || plan.status !== "ready")
       throw failure("INVALID_IMPORT_PLAN");
+    const counts = new Map(
+      plan.tables.map((table) => [
+        table.name,
+        {
+          name: table.name,
+          attempted: 0,
+          inserted: 0,
+          updated: 0,
+          skipped: 0,
+          unchanged: 0,
+        },
+      ]),
+    );
+    result.tableStats = [...counts.values()];
     const batchSize = options.batchSize ?? 256;
     if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 4096)
       throw failure("INVALID_IMPORT_PLAN");
@@ -155,6 +189,8 @@ export async function executeImport(
     for (const name of plan.createOrder) {
       await checkFresh();
       notify("creating");
+      await options.beforeCreate?.(name);
+      checkCancelled();
       const table = plan.tables.find((t) => t.name === name)!;
       try {
         await session.createTable(table.definition);
@@ -182,19 +218,32 @@ export async function executeImport(
             t.name.toLowerCase() === record.selection.table.toLowerCase()),
       );
       if (!table) throw failure("INVALID_IMPORT_PLAN");
+      const count = counts.get(table.name)!;
+      count.attempted++;
       result.attemptedRecords++;
       const row = await session.insert(record, table.definition);
-      if (typeof row !== "object") result.insertedRecords += row ?? 1;
-      else if (row.kind === "skipped") result.skippedRecords++;
-      else if (row.kind === "updated") result.updatedRecords++;
-      else if (row.kind === "unchanged") result.unchangedRecords++;
-      else throw failure("IMPORT_FAILED");
+      if (typeof row !== "object") {
+        result.insertedRecords += row ?? 1;
+        count.inserted += row ?? 1;
+      } else if (row.kind === "skipped") {
+        result.skippedRecords++;
+        count.skipped++;
+      } else if (row.kind === "updated") {
+        result.updatedRecords++;
+        count.updated++;
+      } else if (row.kind === "unchanged") {
+        result.unchangedRecords++;
+        count.unchanged++;
+      } else throw failure("IMPORT_FAILED");
       checkCancelled();
       if (++inBatch === batchSize) {
         inBatch = 0;
+        notify("importing");
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
     }
+    checkCancelled();
+    await options.beforeCommit?.();
     checkCancelled();
     // No observable cancellation window after commitStarted; callbacks may request abort safely.
     commitStarted = true;

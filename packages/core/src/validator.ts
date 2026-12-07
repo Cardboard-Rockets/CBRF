@@ -14,6 +14,7 @@ export interface ServerRequired {
   span: Span;
 }
 export interface ValidationResult {
+  database?: string;
   status: "valid" | "invalid" | "server-required";
   diagnostics: Diagnostic[];
   serverRequired: ServerRequired[];
@@ -300,7 +301,10 @@ export async function validateDocument(
   let document: ParsedDocument | undefined;
   try {
     document = await parseDocument(source, options);
-    return await validateParsedDocument(document, options.signal);
+    return {
+      ...(await validateParsedDocument(document, options.signal)),
+      database: document.database,
+    };
   } catch (error) {
     if (error instanceof CbrfError && error.diagnostic.code !== "CANCELLED")
       return {

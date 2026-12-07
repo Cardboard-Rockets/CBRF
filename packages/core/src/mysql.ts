@@ -220,15 +220,18 @@ export class MySQLAdapter {
 
   static async openImportSession(
     options: MySQLOptions,
+    signal?: AbortSignal,
   ): Promise<MySQLImportSession> {
-    const adapter = await MySQLAdapter.connect(options);
+    const adapter = await MySQLAdapter.connect(options, signal);
     const session = new MySQLImportSession(
       adapter,
       adapter.#connection,
       options,
     );
     try {
+      if (signal?.aborted) throw failure("CANCELLED");
       await session.initialize();
+      if (signal?.aborted) throw failure("CANCELLED");
       return session;
     } catch (error) {
       await session.close();
@@ -826,8 +829,11 @@ export class MySQLImportSession {
     };
     this.#threadId = connection.threadId;
   }
-  static connect(options: MySQLOptions): Promise<MySQLImportSession> {
-    return MySQLAdapter.openImportSession(options);
+  static connect(
+    options: MySQLOptions,
+    signal?: AbortSignal,
+  ): Promise<MySQLImportSession> {
+    return MySQLAdapter.openImportSession(options, signal);
   }
   async initialize(): Promise<void> {
     const modes = new Set(

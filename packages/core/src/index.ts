@@ -18,3 +18,5 @@ export * from "./import-session.js";
 export * from "./exporter.js";
 export * from "./export-mysql.js";
 export * from "./preview.js";
+export * from "./operation-journal.js";
+export * from "./operations.js";

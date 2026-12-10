@@ -80,7 +80,8 @@ it("plans mixed objects by dependency and keeps the v2 plan read-only at this st
       expect(planned.sqlPhases.afterRows).toEqual([
         { kind: "trigger", name: "after" },
       ]);
-      expect(isPreparedImportPlan(planned)).toBe(false);
+      expect(isPreparedImportPlan(planned)).toBe(true);
+      expect(isPreparedImportPlan({ ...planned })).toBe(false);
       expect(await planned.checkFreshness()).toEqual({ status: "current" });
       source.sqlPlanningContext.mockResolvedValue({
         ...context,

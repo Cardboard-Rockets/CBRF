@@ -269,6 +269,25 @@ export function checkSqlObject(
     : unresolved;
 }
 
+export function checkComposedCreate(
+  kind: SqlObjectDefinition["kind"],
+  sql: string,
+  version: number,
+  mode: string,
+): boolean {
+  if (Buffer.byteLength(sql) > maxSqlBytes) return false;
+  const parsed = parseSingleCreate(sql, version, mode);
+  if ("code" in parsed) return false;
+  const { tree } = parsed;
+  return !!(kind === "view"
+    ? tree.createView()
+    : kind === "trigger"
+      ? tree.createTrigger()
+      : kind === "procedure"
+        ? tree.createProcedure()
+        : tree.createFunction());
+}
+
 export interface SqlObjectDependency {
   kind: "relation" | "procedure" | "function" | "trigger";
   name: string;

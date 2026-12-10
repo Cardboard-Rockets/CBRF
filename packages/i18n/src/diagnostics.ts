@@ -126,6 +126,22 @@ const diagnosticMessages: Readonly<
     ru: "Записи нельзя импортировать в представление.",
     en: "A view cannot be selected for data import.",
   },
+  CBRF_V2_CREATE_UNSUPPORTED: {
+    ru: "Невозможно безопасно сгенерировать CREATE объекта CBRF 2.0.",
+    en: "The CBRF 2.0 object cannot be safely compiled to CREATE.",
+  },
+  CBRF_V2_OBJECTS_REMAIN_AFTER_FAILURE: {
+    ru: "Созданные SQL-объекты могут остаться после сбоя.",
+    en: "Created SQL objects can remain after a failure.",
+  },
+  CBRF_V2_CREATE_UNCERTAIN: {
+    ru: "Создание SQL-объекта не подтверждено.",
+    en: "The SQL object creation could not be confirmed.",
+  },
+  CBRF_V2_DATA_EXECUTOR_NOT_AVAILABLE: {
+    ru: "Импорт строк CBRF 2.0 пока недоступен.",
+    en: "CBRF 2.0 data import is not available yet.",
+  },
   CBRF_V2_EXECUTOR_NOT_AVAILABLE: {
     ru: "Исполнение импорта CBRF 2.0 пока недоступно.",
     en: "CBRF 2.0 import execution is not available yet.",

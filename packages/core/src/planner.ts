@@ -102,6 +102,17 @@ const executionPlans = new WeakMap<
     signal?: AbortSignal,
   ) => Promise<PlanFreshness>
 >();
+const sqlSourceChecks = new WeakMap<
+  ImportPlan,
+  (signal?: AbortSignal) => Promise<boolean>
+>();
+export async function checkSqlPlanSource(
+  plan: ImportPlan,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const prove = sqlSourceChecks.get(plan);
+  return prove ? prove(signal) : false;
+}
 /** Executor boundary: objects imitating a ready plan are never accepted. */
 export function isPreparedImportPlan(plan: ImportPlan): boolean {
   return executionPlans.has(plan);
@@ -576,9 +587,13 @@ export async function planImportFile(
       },
       dispose,
     };
-    // Stage 06 prepares a read-only V2 plan. Only the V1 executor is
-    // registered until it can execute every V2 phase.
-    if (!sqlObjects) executionPlans.set(plan, verifyFreshness);
+    executionPlans.set(plan, verifyFreshness);
+    if (sqlObjects)
+      sqlSourceChecks.set(
+        plan,
+        async (signal) =>
+          !disposed && (await fileHash(path, signal)) === sourceFingerprint,
+      );
     return Object.freeze(plan);
   } catch (error) {
     await dispose();

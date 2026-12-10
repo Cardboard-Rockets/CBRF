@@ -43,6 +43,9 @@
 | OBJECT_BODY_LIMIT                    | syntax              | Превышено ограничение размера SQL-блоков.                        | SQL object size limit exceeded.                                   |
 | DUPLICATE_OBJECT_DEFINITION          | semantic            | Определение объекта с таким именем уже есть.                     | An object with this name is already defined.                      |
 | VIEW_SELECTED_FOR_DATA               | semantic            | Записи нельзя импортировать в представление.                     | A view cannot be selected for data import.                        |
+| CBRF_V2_CREATE_UNSUPPORTED           | semantic            | Невозможно безопасно сгенерировать CREATE объекта CBRF 2.0.      | The CBRF 2.0 object cannot be safely compiled to CREATE.          |
+| CBRF_V2_CREATE_UNCERTAIN             | semantic            | Создание SQL-объекта не подтверждено.                            | The SQL object creation could not be confirmed.                   |
+| CBRF_V2_DATA_EXECUTOR_NOT_AVAILABLE  | semantic            | Импорт строк CBRF 2.0 пока недоступен.                           | CBRF 2.0 data import is not available yet.                        |
 | CBRF_V2_EXECUTOR_NOT_AVAILABLE       | semantic            | Исполнение импорта CBRF 2.0 пока недоступно.                     | CBRF 2.0 import execution is not available yet.                   |
 | LATE_VERSION_DECLARATION             | syntax              | Версия объявлена после второй строки.                            | Version declared after the second line.                           |
 | DUPLICATE_VERSION_DECLARATION        | syntax              | Версия объявлена повторно.                                       | Duplicate version declaration.                                    |

@@ -1697,3 +1697,76 @@ test("CBRF 2.0 object profile examples compile and expose metadata on real MySQL
     }
   }
 });
+
+test("CBRF 2.0 creates four kinds on an isolated server and skips equivalent objects on retry", async () => {
+  const path = await mkdtemp(join(tmpdir(), "cbrf-v2-real-create-"));
+  try {
+    const input = join(path, "create.cbrf");
+    await writeFile(
+      input,
+      [
+        database,
+        "%CBRF 2.0",
+        "@v2_created_table",
+        "|id INT NOT NULL PRIMARY KEY",
+        "---",
+        "view@v2_created_view",
+        "|AS SELECT id FROM v2_created_table",
+        "---",
+        "trigger@v2_created_trigger",
+        "|BEFORE INSERT ON v2_created_table FOR EACH ROW SET NEW.id = NEW.id",
+        "---",
+        "procedure@v2_created_procedure",
+        "|() SELECT 1",
+        "---",
+        "function@v2_created_function",
+        "|() RETURNS INT DETERMINISTIC NO SQL RETURN 7",
+        "---",
+        "",
+      ].join("\n"),
+    );
+    const first = await planImportFile(input, adapter);
+    assert.equal(first.status, "ready", JSON.stringify(first.diagnostics));
+    const result = await executeImport(
+      first,
+      await MySQLImportSession.connect(options),
+    );
+    assert.equal(result.status, "SUCCESS", JSON.stringify(result.diagnostics));
+    assert.equal(result.createdObjects.length, 4);
+    assert.deepEqual(result.createdTables, ["v2_created_table"]);
+    assert.equal(result.transaction, "not-started");
+
+    // Re-export to obtain MySQL's normalized SQL and prove retry is a no-op.
+    const normalized = join(path, "normalized.cbrf");
+    await exportFile(normalized, await MySQLExportSession.connect(options), {
+      mode: "structure",
+      version: "2.0",
+      tables: ["v2_created_table"],
+      objects: result.createdObjects,
+      dependencyPolicy: "exclude",
+    });
+    const retry = await planImportFile(normalized, adapter);
+    assert.equal(retry.status, "ready", JSON.stringify(retry.diagnostics));
+    const repeated = await executeImport(
+      retry,
+      await MySQLImportSession.connect(options),
+    );
+    assert.equal(
+      repeated.status,
+      "SUCCESS",
+      JSON.stringify(repeated.diagnostics),
+    );
+    assert.deepEqual(repeated.createdObjects, []);
+    assert.deepEqual(repeated.createdTables, []);
+    const [[output]] = await admin.query(
+      "SELECT v2_created_function() AS value",
+    );
+    assert.equal(output.value, 7);
+  } finally {
+    await admin.query("DROP VIEW IF EXISTS v2_created_view");
+    await admin.query("DROP FUNCTION IF EXISTS v2_created_function");
+    await admin.query("DROP PROCEDURE IF EXISTS v2_created_procedure");
+    await admin.query("DROP TABLE IF EXISTS v2_created_table");
+    await rm(path, { recursive: true, force: true });
+  }
+});

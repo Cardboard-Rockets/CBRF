@@ -7,6 +7,10 @@ import type { Definition } from "./parser.js";
 import type { DdlNode } from "./ddl.js";
 import type { SqlPlanningContext } from "./planner-sql-objects.js";
 import {
+  isCompiledSqlObject,
+  type CompiledSqlObject,
+} from "./sql-object-compiler.js";
+import {
   listSqlObjects,
   readSqlObject,
   type SqlObjectReference,
@@ -1058,6 +1062,69 @@ export class MySQLImportSession {
     if (this.#transaction)
       throw new ImportSessionError("IMPORT_DDL_IN_TRANSACTION");
     await this.#query(generateCreateTable(this.adapter.database, definition));
+  }
+  async createSqlObject(compiled: CompiledSqlObject): Promise<void> {
+    if (!isCompiledSqlObject(compiled))
+      throw new ImportSessionError("INVALID_IMPORT_PLAN");
+    if (this.#transaction)
+      throw new ImportSessionError("IMPORT_DDL_IN_TRANSACTION");
+    const [context] = await this.#query<RowDataPacket[]>(
+      "SELECT @@sql_mode AS sqlMode, @@character_set_client AS clientCharset, @@collation_connection AS connectionCollation, @@collation_database AS databaseCollation",
+    );
+    if (!context || context.databaseCollation !== compiled.databaseCollation)
+      throw new ImportSessionError("CBRF_V2_OBJECT_INCOMPATIBLE");
+    const old = [
+      String(context.sqlMode),
+      String(context.clientCharset),
+      String(context.connectionCollation),
+    ];
+    const set =
+      "SET SESSION sql_mode = ?, character_set_client = ?, collation_connection = ?";
+    let submitted = false;
+    let acknowledged = false;
+    try {
+      await this.#query(set, [
+        compiled.sqlMode,
+        compiled.characterSetClient,
+        compiled.collationConnection,
+      ]);
+      submitted = true;
+      await this.#query(compiled.sql);
+      acknowledged = true;
+      const verified = await this.adapter.sqlObject(compiled.ref);
+      const normalize = (mode: string) => mode.split(",").sort().join(",");
+      if (
+        verified.status !== "available" ||
+        verified.context.characterSetClient !== compiled.characterSetClient ||
+        verified.context.collationConnection !== compiled.collationConnection ||
+        (compiled.algorithm !== undefined &&
+          verified.definition.algorithm !== compiled.algorithm) ||
+        (compiled.security !== undefined &&
+          verified.definition.security !== compiled.security) ||
+        (compiled.actionOrder !== undefined &&
+          verified.context.actionOrder !== compiled.actionOrder) ||
+        (compiled.ref.kind !== "view" &&
+          (normalize(verified.context.sqlMode ?? "") !==
+            normalize(compiled.sqlMode) ||
+            verified.context.databaseCollation !==
+              compiled.databaseCollation)) ||
+        (compiled.definerUser !== undefined &&
+          (verified.definition.definerUser !== compiled.definerUser ||
+            verified.definition.definerHost !== compiled.definerHost))
+      )
+        throw new ImportSessionError("CBRF_V2_CREATE_UNCERTAIN");
+    } catch (error) {
+      if (acknowledged || (submitted && this.#cancelRequested))
+        throw new ImportSessionError("CBRF_V2_CREATE_UNCERTAIN");
+      throw error;
+    } finally {
+      try {
+        await this.#query(set, old);
+      } catch {
+        // Never reuse a connection if restoration cannot be proved.
+        terminate(this.#connection);
+      }
+    }
   }
   async begin(
     tables: readonly PlannedTable[],

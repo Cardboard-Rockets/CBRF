@@ -1,8 +1,14 @@
+import {
+  compileCreateSqlObject,
+  type CompiledSqlObject,
+} from "./sql-object-compiler.js";
+import type { SqlObjectReference } from "./mysql-object-metadata.js";
 import { CbrfError, pointSpan, type Diagnostic } from "./model.js";
 import type { Definition } from "./parser.js";
 import {
   isPreparedImportPlan,
   checkExecutionFreshness,
+  checkSqlPlanSource,
   type ImportPlan,
   type PlannedRecord,
   type PlannedTable,
@@ -17,6 +23,7 @@ export interface ImportSession {
   readonly adapter: PlannerAdapter;
   preflight(tables: readonly PlannedTable[]): Promise<void>;
   createTable(definition: Definition): Promise<void>;
+  createSqlObject?(compiled: CompiledSqlObject): Promise<void>;
   begin(
     tables: readonly PlannedTable[],
     duplicateLocks?: boolean,
@@ -66,6 +73,8 @@ export interface ImportResult {
   tableStats: ImportTableOutcome[];
   createdTables: string[];
   uncertainCreatedTables: string[];
+  createdObjects?: SqlObjectReference[];
+  uncertainCreatedObjects?: SqlObjectReference[];
   diagnostics: Diagnostic[];
   warnings: string[];
 }
@@ -145,7 +154,7 @@ export async function executeImport(
   try {
     notify("checking");
     checkCancelled();
-    if (plan.version === "2.0") throw failure("CBRF_V2_EXECUTOR_NOT_AVAILABLE");
+    const v2 = plan.version === "2.0";
     if (!isPreparedImportPlan(plan) || plan.status !== "ready")
       throw failure("INVALID_IMPORT_PLAN");
     const counts = new Map(
@@ -165,9 +174,36 @@ export async function executeImport(
     const batchSize = options.batchSize ?? 256;
     if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 4096)
       throw failure("INVALID_IMPORT_PLAN");
+    const compiled: CompiledSqlObject[] = [];
+    if (v2) {
+      if (
+        !plan.sqlPhases ||
+        !session.createSqlObject ||
+        !session.adapter.sqlPlanningContext
+      )
+        throw failure("CBRF_V2_EXECUTOR_NOT_AVAILABLE");
+      const context = await session.adapter.sqlPlanningContext();
+      const scheduled = [
+        ...plan.sqlPhases.beforeRows,
+        ...plan.sqlPhases.afterRows,
+      ];
+      for (const ref of scheduled) {
+        const planned = plan.objects?.find(
+          ({ definition, status }) =>
+            definition.name === ref.name &&
+            definition.kind === ref.kind &&
+            status === "missing",
+        );
+        if (!planned) throw failure("INVALID_IMPORT_PLAN");
+        compiled.push(compileCreateSqlObject(planned, context));
+      }
+      result.createdObjects = [];
+      result.uncertainCreatedObjects = [];
+    }
     let duplicateLocks = false;
     for await (const record of plan.records()) {
       checkCancelled();
+      if (v2) throw failure("CBRF_V2_DATA_EXECUTOR_NOT_AVAILABLE");
       const mode = record.selection.mode;
       if (mode === "strict") continue;
       if (
@@ -185,7 +221,7 @@ export async function executeImport(
       generateCreateTable(session.adapter.database, table.definition);
     }
     await checkFresh();
-    await session.preflight(plan.tables);
+    if (!v2) await session.preflight(plan.tables);
     checkCancelled();
     for (const name of plan.createOrder) {
       await checkFresh();
@@ -204,6 +240,31 @@ export async function executeImport(
     }
     await checkFresh();
     checkCancelled();
+    if (v2) {
+      for (const object of compiled) {
+        checkCancelled();
+        if (!(await checkSqlPlanSource(plan, options.signal)))
+          throw failure("INPUT_CHANGED");
+        notify("creating");
+        await options.beforeCreate?.(object.ref.kind + ":" + object.ref.name);
+        checkCancelled();
+        try {
+          await session.createSqlObject!(object);
+          result.createdObjects!.push(object.ref);
+        } catch (error) {
+          if (
+            lost(error) ||
+            (error instanceof CbrfError &&
+              error.diagnostic.code === "CBRF_V2_CREATE_UNCERTAIN")
+          )
+            result.uncertainCreatedObjects!.push(object.ref);
+          throw error;
+        }
+      }
+      checkCancelled();
+      result.status = "SUCCESS";
+      return result;
+    }
     // Mark before BEGIN: a lost response must never be treated as proof of no transaction.
     transaction = true;
     await session.begin(plan.tables, duplicateLocks);
@@ -300,6 +361,11 @@ export async function executeImport(
       (result.createdTables.length || result.uncertainCreatedTables.length)
     )
       result.warnings.push("CREATED_TABLES_REMAIN_AFTER_FAILURE");
+    if (
+      result.status !== "SUCCESS" &&
+      (result.createdObjects?.length || result.uncertainCreatedObjects?.length)
+    )
+      result.warnings.push("CBRF_V2_OBJECTS_REMAIN_AFTER_FAILURE");
     notify("complete");
   }
   return result;

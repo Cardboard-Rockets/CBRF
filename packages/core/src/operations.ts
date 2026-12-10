@@ -80,6 +80,8 @@ export interface OperationTableStats extends ImportTableOutcome {
 
 export interface OperationReport {
   plannedObjects?: NonNullable<import("./preview.js").DryRunResult["objects"]>;
+  createdObjects?: import("./mysql-object-metadata.js").SqlObjectReference[];
+  uncertainCreatedObjects?: import("./mysql-object-metadata.js").SqlObjectReference[];
   exportedObjects?: import("./mysql-object-metadata.js").SqlObjectReference[];
   id: string;
   operation: OperationKind;
@@ -266,10 +268,7 @@ export async function runOperation(
               report.warnings = [...plan.warnings];
               break;
             }
-            if (plan.version === "2.0") {
-              report.version = "2.0";
-              throw fail("CBRF_V2_EXECUTOR_NOT_AVAILABLE");
-            }
+            if (plan.version === "2.0") report.version = "2.0";
             await save("write-pending");
             handedOff = true;
             const result = await executeImport(plan, session, {
@@ -292,6 +291,10 @@ export async function runOperation(
             )[result.status];
             report.transaction = result.transaction;
             report.createdTables = result.createdTables;
+            if (result.createdObjects)
+              report.createdObjects = result.createdObjects;
+            if (result.uncertainCreatedObjects)
+              report.uncertainCreatedObjects = result.uncertainCreatedObjects;
             report.uncertainCreatedTables = result.uncertainCreatedTables;
             report.remainingTables =
               result.status === "SUCCESS" ? [] : [...result.createdTables];
@@ -478,6 +481,30 @@ export function formatOperationReport(
       `${labels.created}: ${list(report.createdTables)}`,
       `${labels.remaining}: ${list(report.remainingTables)}`,
       `${labels.unknown}: ${list(report.uncertainCreatedTables)}`,
+      ...(report.createdObjects
+        ? [
+            (locale === "ru"
+              ? "Созданные SQL-объекты: "
+              : "Created SQL objects: ") +
+              list(
+                report.createdObjects.map(
+                  ({ kind, name }) => kind + ":" + name,
+                ),
+              ),
+          ]
+        : []),
+      ...(report.uncertainCreatedObjects?.length
+        ? [
+            (locale === "ru"
+              ? "SQL-объекты без подтверждения: "
+              : "Unconfirmed SQL objects: ") +
+              list(
+                report.uncertainCreatedObjects.map(
+                  ({ kind, name }) => kind + ":" + name,
+                ),
+              ),
+          ]
+        : []),
       `${labels.missing}: ${list(report.missingDependencies)}`,
       `${labels.counts}: ${report.counts.validated} / ${values(report.counts)}`,
       `${labels.tables} (${labels.tableCounts}):`,

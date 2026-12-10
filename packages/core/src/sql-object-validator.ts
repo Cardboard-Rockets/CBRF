@@ -62,14 +62,21 @@ function diagnostic(
   return error.diagnostic;
 }
 
-function parseWithContext(
-  object: SqlObjectDefinition,
-  prefix: string,
-  body: string,
+function parseSingleCreate(
+  sql: string,
   version: number,
   mode: string,
-): Attempt | undefined {
-  const lexer = new MySQLLexer(CharStream.fromString(prefix + body));
+):
+  | Attempt
+  | {
+      tree: NonNullable<
+        ReturnType<
+          ReturnType<MySQLParser["simpleStatement"]>["createStatement"]
+        >
+      >;
+      tokens: Token[];
+    } {
+  const lexer = new MySQLLexer(CharStream.fromString(sql));
   lexer.serverVersion = version;
   lexer.sqlModes = SqlModes.sqlModeFromString(mode);
   lexer.supportMle = false;
@@ -98,7 +105,7 @@ function parseWithContext(
     tokens.fill();
     if (tokens.size > maxTokens)
       return { code: "SQL_OBJECT_COMPLEXITY_LIMIT", line: 1, column: 0 };
-    if (errors.length) return errors[0];
+    if (errors.length) return errors[0]!;
     const badComment = tokens
       .getTokens()
       .find((token) => token.type === MySQLLexer.INVALID_BLOCK_COMMENT);
@@ -111,16 +118,8 @@ function parseWithContext(
       };
     }
     const tree = parser.simpleStatement().createStatement();
-    if (errors.length) return errors[0];
-    const matched =
-      object.kind === "view"
-        ? tree?.createView()
-        : object.kind === "trigger"
-          ? tree?.createTrigger()
-          : object.kind === "procedure"
-            ? tree?.createProcedure()
-            : tree?.createFunction();
-    if (!matched) return { code: "INVALID_SQL_OBJECT", line: 1, column: 0 };
+    if (errors.length) return errors[0]!;
+    if (!tree) return { code: "INVALID_SQL_OBJECT", line: 1, column: 0 };
     if (tokens.LA(1) === MySQLLexer.SEMICOLON_SYMBOL) tokens.consume();
     const trailing = tokens.LT(1);
     if (trailing && trailing.type !== Token.EOF)
@@ -129,12 +128,35 @@ function parseWithContext(
         line: trailing.line,
         column: trailing.column,
       };
-    return undefined;
+    return { tree, tokens: tokens.getTokens() };
   } catch (error) {
     if (error instanceof RangeError)
       return { code: "SQL_OBJECT_COMPLEXITY_LIMIT", line: 1, column: 0 };
     throw error;
   }
+}
+
+function parseWithContext(
+  object: SqlObjectDefinition,
+  prefix: string,
+  body: string,
+  version: number,
+  mode: string,
+): Attempt | undefined {
+  const result = parseSingleCreate(prefix + body, version, mode);
+  if ("code" in result) return result;
+  const { tree } = result;
+  const matched =
+    object.kind === "view"
+      ? tree.createView()
+      : object.kind === "trigger"
+        ? tree.createTrigger()
+        : object.kind === "procedure"
+          ? tree.createProcedure()
+          : tree.createFunction();
+  return matched
+    ? undefined
+    : { code: "INVALID_SQL_OBJECT", line: 1, column: 0 };
 }
 
 /** Check one MySQL CREATE without invoking the server or executing its body. */
@@ -236,4 +258,125 @@ export function checkSqlObject(
         ),
       }
     : unresolved;
+}
+
+export interface ServerCreate {
+  kind: SqlObjectDefinition["kind"];
+  name: string;
+  schema?: string;
+  tail: string;
+  tokenSignature: string;
+  definerUser: string;
+  definerHost: string;
+  algorithm?: "UNDEFINED" | "MERGE" | "TEMPTABLE";
+  security?: "DEFINER" | "INVOKER";
+}
+
+function serverNamePart(text: string): string | undefined {
+  // SHOW CREATE emits quoted identifiers when needed. Decline unknown quoting
+  // instead of guessing at escaping or splitting an account at its last @.
+  const quote = text[0];
+  if (quote === "\x60" || quote === '"') {
+    if (!text.endsWith(quote) || text.length < 2) return undefined;
+    return text.slice(1, -1).replaceAll(quote + quote, quote);
+  }
+  if (quote === "'") {
+    if (!text.endsWith(quote) || text.length < 2 || text.includes("\\"))
+      return undefined;
+    return text.slice(1, -1).replaceAll("''", "'");
+  }
+  if (/^[A-Za-z0-9_$%.:-]+$/.test(text)) return text;
+  return undefined;
+}
+
+/** Decode server output only after consuming an exact typed CREATE. */
+export function extractServerCreate(
+  kind: ServerCreate["kind"],
+  sql: string,
+  version: number,
+  mode: string,
+): ServerCreate | undefined {
+  if (Buffer.byteLength(sql) > maxSqlBytes) return undefined;
+  const parsed = parseSingleCreate(sql, version, mode);
+  if ("code" in parsed) return undefined;
+  const { tree, tokens } = parsed;
+  const view = kind === "view" ? tree.createView() : undefined;
+  const routine =
+    kind === "procedure"
+      ? tree.createProcedure()
+      : kind === "function"
+        ? tree.createFunction()
+        : undefined;
+  const trigger = kind === "trigger" ? tree.createTrigger() : undefined;
+  const definition = view ?? routine ?? trigger;
+  if (!definition || view?.viewReplaceOrAlgorithm()?.REPLACE_SYMBOL())
+    return undefined;
+  if ((routine ?? trigger)?.ifNotExists()) return undefined;
+  const nameNode =
+    view?.viewName() ??
+    trigger?.triggerName() ??
+    (kind === "function"
+      ? tree.createFunction()?.functionName()
+      : tree.createProcedure()?.procedureName());
+  const qualified = nameNode?.qualifiedIdentifier();
+  if (!qualified || !nameNode?.stop) return undefined;
+  const first = serverNamePart(qualified.identifier().getText());
+  const dotted = qualified.dotIdentifier();
+  const second = dotted
+    ? serverNamePart(dotted.identifier().getText())
+    : undefined;
+  if (first === undefined || (dotted && second === undefined)) return undefined;
+  const name = dotted ? second! : first;
+  const schema = dotted ? first : undefined;
+  const account = definition.definerClause()?.user().userIdentifierOrText();
+  const hostText = account?.userVariable()?.getText();
+  if (!account || !hostText?.startsWith("@")) return undefined;
+  const definerUser = serverNamePart(account.textOrIdentifier().getText());
+  const definerHost = serverNamePart(hostText.slice(1));
+  if (definerUser === undefined || definerHost === undefined) return undefined;
+  const offset = nameNode.stop.stop + 1;
+  const tail = [...sql]
+    .slice(offset)
+    .join("")
+    .replace(/^[ \t]+/, "");
+  const normalized = tokens.filter(
+    (token) =>
+      token.start >= offset &&
+      token.type !== Token.EOF &&
+      !/^[ \t\r\n]+$/.test(token.text ?? ""),
+  );
+  if (normalized.at(-1)?.type === MySQLLexer.SEMICOLON_SYMBOL) normalized.pop();
+  if (!normalized.some((token) => token.channel === Token.DEFAULT_CHANNEL))
+    return undefined;
+  const tokenSignature = JSON.stringify(
+    normalized.map(({ type, text }) => [type, text]),
+  );
+  if (!view)
+    return {
+      kind,
+      name,
+      ...(schema === undefined ? {} : { schema }),
+      tail,
+      tokenSignature,
+      definerUser,
+      definerHost,
+    };
+  const declaredAlgorithm = view.viewReplaceOrAlgorithm()?.viewAlgorithm();
+  const algorithm = declaredAlgorithm?.MERGE_SYMBOL()
+    ? "MERGE"
+    : declaredAlgorithm?.TEMPTABLE_SYMBOL()
+      ? "TEMPTABLE"
+      : "UNDEFINED";
+  const security = view.viewSuid()?.INVOKER_SYMBOL() ? "INVOKER" : "DEFINER";
+  return {
+    kind,
+    name,
+    ...(schema === undefined ? {} : { schema }),
+    tail,
+    tokenSignature,
+    definerUser,
+    definerHost,
+    algorithm,
+    security,
+  };
 }

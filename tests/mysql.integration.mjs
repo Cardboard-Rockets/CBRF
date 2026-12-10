@@ -1538,6 +1538,62 @@ test("CBRF 2.0 object profile examples compile and expose metadata on real MySQL
       );
     }
 
+    const inventory = (await adapter.listSqlObjects()).filter(({ name }) =>
+      name.startsWith("spec_"),
+    );
+    assert.deepEqual(
+      inventory.map(({ kind, name }) => [kind, name]),
+      [
+        ["function", "spec_double"],
+        ["procedure", "spec_sum"],
+        ["trigger", "spec_before"],
+        ["trigger", "spec_before_second"],
+        ["view", "spec_active"],
+      ],
+    );
+    const results = [];
+    for (const ref of inventory) {
+      const result = await adapter.sqlObject(ref);
+      assert.equal(
+        result.status,
+        "available",
+        JSON.stringify({ object: result.object, reason: result.reason }),
+      );
+      results.push(result);
+    }
+    const [fn, proc, first, second, viewMeta] = results;
+    assert.equal(fn.definition.kind, "function");
+    assert.ok(proc.context.sqlMode.includes("ANSI_QUOTES"));
+    assert.ok(proc.context.sqlMode.includes("NO_BACKSLASH_ESCAPES"));
+    assert.equal(first.context.actionOrder, 1);
+    assert.equal(second.context.actionOrder, 2);
+    assert.equal(viewMeta.definition.security, "INVOKER");
+    assert.equal(viewMeta.context.sqlMode, undefined);
+
+    await connection.query("CREATE USER 'cbrf_object_reader'@'%'");
+    let restricted;
+    try {
+      await connection.query(
+        "GRANT SELECT ON cbrf_stage1.spec_items TO 'cbrf_object_reader'@'%'",
+      );
+      await connection.query(
+        "GRANT EXECUTE ON PROCEDURE cbrf_stage1.spec_sum TO 'cbrf_object_reader'@'%'",
+      );
+      restricted = await MySQLAdapter.connect({
+        ...options,
+        user: "cbrf_object_reader",
+      });
+      const hidden = await restricted.sqlObject({
+        kind: "procedure",
+        name: "spec_sum",
+      });
+      assert.equal(hidden.status, "unavailable");
+      assert.equal(hidden.reason, "hidden-definition");
+    } finally {
+      await restricted?.close();
+      await connection.query("DROP USER 'cbrf_object_reader'@'%'");
+    }
+
     const [[view]] = await connection.query("SHOW CREATE VIEW spec_active");
     assert.match(view["Create View"], /ALGORITHM=UNDEFINED/i);
     assert.match(view["Create View"], /SQL SECURITY INVOKER/i);

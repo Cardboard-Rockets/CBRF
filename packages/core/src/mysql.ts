@@ -5,6 +5,12 @@ import { dependencyCast, metadataDefinition } from "./dependency-mysql.js";
 import { MySQLExportSession } from "./export-mysql.js";
 import type { Definition } from "./parser.js";
 import type { DdlNode } from "./ddl.js";
+import {
+  listSqlObjects,
+  readSqlObject,
+  type SqlObjectReference,
+  type SqlObjectMetadataResult,
+} from "./mysql-object-metadata.js";
 import type { PlannedTable, PlannedRecord } from "./planner.js";
 import { generateCreateTable } from "./ddl-generator.js";
 import mysql, {
@@ -258,6 +264,7 @@ export class MySQLAdapter {
     parameters: string[],
     signal?: AbortSignal,
     conversion = false,
+    showObject = false,
   ): Promise<MetadataRow[]> {
     if (this.#closed) throw failure("MYSQL_CONNECTION_ERROR");
     if (signal?.aborted) throw failure("CANCELLED");
@@ -273,8 +280,8 @@ export class MySQLAdapter {
     signal?.addEventListener("abort", abort, { once: true });
     try {
       const [rows] = await Promise.race([
-        sql === "SHOW WARNINGS"
-          ? this.#connection.promise().query<RowDataPacket[]>("SHOW WARNINGS")
+        sql === "SHOW WARNINGS" || showObject
+          ? this.#connection.promise().query<RowDataPacket[]>(sql)
           : this.#connection
               .promise()
               .execute<RowDataPacket[]>(sql, parameters),
@@ -298,6 +305,14 @@ export class MySQLAdapter {
       if (signal?.aborted) throw failure("CANCELLED");
       if (error instanceof CbrfError) throw error;
       if (
+        showObject &&
+        typeof error === "object" &&
+        error !== null &&
+        "errno" in error &&
+        [1142, 1227, 1305, 1356, 1360, 1370].includes(Number(error.errno))
+      )
+        throw failure("MYSQL_OBJECT_DEFINITION_UNAVAILABLE");
+      if (
         conversion &&
         typeof error === "object" &&
         error !== null &&
@@ -309,6 +324,26 @@ export class MySQLAdapter {
     } finally {
       signal?.removeEventListener("abort", abort);
     }
+  }
+  async listSqlObjects(signal?: AbortSignal): Promise<SqlObjectReference[]> {
+    return listSqlObjects(
+      (sql, values, activeSignal) => this.#rows(sql, values, activeSignal),
+      this.database,
+      signal,
+    );
+  }
+  async sqlObject(
+    object: SqlObjectReference,
+    signal?: AbortSignal,
+  ): Promise<SqlObjectMetadataResult> {
+    return readSqlObject(
+      (sql, values, activeSignal, showObject) =>
+        this.#rows(sql, values, activeSignal, false, showObject),
+      this.database,
+      this.server,
+      object,
+      signal,
+    );
   }
   async checkDatabase(signal?: AbortSignal): Promise<boolean> {
     const rows = await this.#rows(

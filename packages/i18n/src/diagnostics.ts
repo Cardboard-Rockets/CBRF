@@ -34,6 +34,10 @@ const diagnosticMessages: Readonly<
     ru: "Версия формата не поддерживается.",
     en: "Unsupported format version.",
   },
+  MYSQL_OBJECT_DEFINITION_UNAVAILABLE: {
+    ru: "Определение объекта MySQL недоступно для чтения.",
+    en: "The MySQL object definition is not available for reading.",
+  },
   INVALID_SQL_OBJECT: {
     ru: "Недопустимый SQL в определении объекта CBRF 2.0.",
     en: "Invalid SQL in a CBRF 2.0 object definition.",

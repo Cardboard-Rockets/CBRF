@@ -7,6 +7,11 @@ export * from "./parser.js";
 export * from "./sql-object.js";
 export * from "./validator.js";
 export * from "./mysql-schema.js";
+export {
+  compareSqlObjectMetadata,
+  type SqlObjectReference,
+  type SqlObjectMetadataResult,
+} from "./mysql-object-metadata.js";
 export * from "./mysql.js";
 export * from "./comparator.js";
 export * from "./dependency.js";

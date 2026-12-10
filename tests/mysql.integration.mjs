@@ -1793,3 +1793,254 @@ test("CBRF 2.0 creates four kinds on an isolated server and skips equivalent obj
     await rm(path, { recursive: true, force: true });
   }
 });
+
+test("CBRF 2.0 restores rows before creating ordered triggers and reports post-commit failure", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "cbrf-v2-snapshot-"));
+  const file = join(temp, "snapshot.cbrf");
+  try {
+    await writeFile(
+      file,
+      [
+        database,
+        "%CBRF 2.0",
+        "@v2_snap_items",
+        "|id INT NOT NULL PRIMARY KEY",
+        "---",
+        "@v2_snap_audit",
+        "|marker INT NOT NULL PRIMARY KEY",
+        "---",
+        "view@v2_snap_view",
+        "|AS SELECT id FROM v2_snap_items",
+        "---",
+        "trigger@v2_snap_second",
+        "|%ACTION_ORDER 2",
+        "|AFTER INSERT ON v2_snap_items FOR EACH ROW INSERT INTO v2_snap_audit (marker) VALUES (20)",
+        "---",
+        "trigger@v2_snap_first",
+        "|%ACTION_ORDER 1",
+        "|AFTER INSERT ON v2_snap_items FOR EACH ROW INSERT INTO v2_snap_audit (marker) VALUES (10)",
+        "---",
+        "|v2_snap_items|",
+        "|id",
+        "---",
+        '!"1"',
+        "---",
+        "",
+      ].join("\n"),
+    );
+    const first = await planImportFile(file, adapter);
+    assert.equal(first.status, "ready", JSON.stringify(first.diagnostics));
+    const phases = [];
+    const result = await executeImport(
+      first,
+      await MySQLImportSession.connect(options),
+      {
+        onPhase: (phase) => phases.push(phase),
+        beforeCreate: async (name) => {
+          if (name === "trigger:v2_snap_second")
+            throw Error("Injected after commit and first trigger");
+        },
+      },
+    );
+    assert.equal(result.status, "FAILED", JSON.stringify(result.diagnostics));
+    assert.equal(
+      result.transaction,
+      "committed",
+      JSON.stringify(result.diagnostics),
+    );
+    assert.equal(result.persistedRecords, 1);
+    assert.ok(
+      result.warnings.includes("CBRF_V2_ROWS_COMMITTED_TRIGGERS_INCOMPLETE"),
+    );
+    assert.deepEqual(
+      result.createdObjects.map(({ name }) => name),
+      ["v2_snap_view", "v2_snap_first"],
+    );
+    assert.ok(
+      phases.indexOf("committing") < phases.indexOf("creating-triggers"),
+    );
+    assert.deepEqual(
+      (await admin.query("SELECT marker FROM v2_snap_audit"))[0],
+      [],
+    );
+    const [[restored]] = await admin.query("SELECT id FROM v2_snap_view");
+    assert.equal(restored.id, 1);
+    const blocked = await planImportFile(file, adapter);
+    assert.ok(
+      blocked.diagnostics.some(
+        ({ code }) => code === "CBRF_V2_EXISTING_TRIGGERS",
+      ),
+    );
+    await blocked.dispose();
+
+    const continuation = join(temp, "triggers-only.cbrf");
+    await writeFile(
+      continuation,
+      [
+        database,
+        "%CBRF 2.0",
+        "trigger@v2_snap_second",
+        "|%ACTION_ORDER 2",
+        "|AFTER INSERT ON v2_snap_items FOR EACH ROW INSERT INTO v2_snap_audit (marker) VALUES (20)",
+        "---",
+        "",
+      ].join("\n"),
+    );
+    const continued = await executeImport(
+      await planImportFile(continuation, adapter),
+      await MySQLImportSession.connect(options),
+    );
+    assert.equal(
+      continued.status,
+      "SUCCESS",
+      JSON.stringify(continued.diagnostics),
+    );
+    assert.equal(continued.transaction, "not-started");
+    assert.deepEqual(continued.createdObjects, [
+      { kind: "trigger", name: "v2_snap_second" },
+    ]);
+    assert.deepEqual(
+      (await admin.query("SELECT marker FROM v2_snap_audit"))[0],
+      [],
+    );
+
+    // Cleanup only this synthetic fixture, then prove a successful complete load.
+    await admin.query("DROP VIEW v2_snap_view");
+    await admin.query("DROP TABLE v2_snap_items");
+    await admin.query("DROP TABLE v2_snap_audit");
+    const complete = await executeImport(
+      await planImportFile(file, adapter),
+      await MySQLImportSession.connect(options),
+    );
+    assert.equal(
+      complete.status,
+      "SUCCESS",
+      JSON.stringify(complete.diagnostics),
+    );
+    assert.equal(complete.persistedRecords, 1);
+    const [order] = await admin.query(
+      "SELECT TRIGGER_NAME, ACTION_ORDER FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=? AND EVENT_OBJECT_TABLE='v2_snap_items' ORDER BY ACTION_ORDER",
+      [database],
+    );
+    assert.deepEqual(
+      order.map((row) => [row.TRIGGER_NAME, Number(row.ACTION_ORDER)]),
+      [
+        ["v2_snap_first", 1],
+        ["v2_snap_second", 2],
+      ],
+    );
+    assert.deepEqual(
+      (await admin.query("SELECT marker FROM v2_snap_audit"))[0],
+      [],
+    );
+    const normalDml = join(temp, "normal-dml.cbrf");
+    await writeFile(
+      normalDml,
+      [
+        database,
+        "%CBRF 2.0",
+        "|v2_snap_items|",
+        "|id",
+        "---",
+        '!"2"',
+        "---",
+        "",
+      ].join("\n"),
+    );
+    const optIn = await planImportFile(normalDml, adapter, {
+      sqlObjectPolicy: { allowExistingTriggers: true },
+    });
+    assert.equal(optIn.status, "ready", JSON.stringify(optIn.diagnostics));
+    const withTriggers = await executeImport(
+      optIn,
+      await MySQLImportSession.connect(options),
+    );
+    assert.equal(
+      withTriggers.status,
+      "SUCCESS",
+      JSON.stringify(withTriggers.diagnostics),
+    );
+    assert.ok(withTriggers.warnings.includes("CBRF_V2_EXISTING_TRIGGERS"));
+    assert.deepEqual(
+      (
+        await admin.query("SELECT marker FROM v2_snap_audit ORDER BY marker")
+      )[0].map(({ marker }) => marker),
+      [10, 20],
+    );
+  } finally {
+    await admin.query("DROP VIEW IF EXISTS v2_snap_view");
+    await admin.query("DROP TABLE IF EXISTS v2_snap_items");
+    await admin.query("DROP TABLE IF EXISTS v2_snap_audit");
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("CBRF 2.0 applies strict, skip and update row modes with rollback", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "cbrf-v2-data-modes-"));
+  const file = join(temp, "data.cbrf");
+  try {
+    await admin.query(
+      "CREATE TABLE v2_row_modes (id INT NOT NULL PRIMARY KEY, label VARCHAR(50) NOT NULL) ENGINE=InnoDB",
+    );
+    await admin.query("INSERT INTO v2_row_modes VALUES (1, 'original')");
+    const run = async (rows, extra = {}) => {
+      await writeFile(file, [database, "%CBRF 2.0", ...rows, ""].join("\n"));
+      const plan = await planImportFile(file, adapter);
+      assert.equal(plan.status, "ready", JSON.stringify(plan.diagnostics));
+      return executeImport(
+        plan,
+        await MySQLImportSession.connect(options),
+        extra,
+      );
+    };
+    const mode = (suffix, values) => [
+      "|v2_row_modes|" + suffix,
+      "|id",
+      "|label",
+      "---",
+      ...values.flatMap(([id, label]) => [
+        '!"' + id + '"',
+        '!"' + label + '"',
+        "---",
+      ]),
+    ];
+    const invalid = await run(
+      mode("", [
+        [2, "undo"],
+        [1, "conflict"],
+      ]),
+    );
+    assert.equal(invalid.status, "FAILED");
+    assert.equal(invalid.transaction, "rolled-back");
+    assert.equal(invalid.persistedRecords, 0);
+    const success = await run([
+      ...mode("?", [
+        [1, "keep"],
+        [2, "新"],
+      ]),
+      ...mode("+", [[1, "update"]]),
+    ]);
+    assert.equal(
+      success.status,
+      "SUCCESS",
+      JSON.stringify(success.diagnostics),
+    );
+    assert.equal(success.insertedRecords, 1);
+    assert.equal(success.skippedRecords, 1);
+    assert.equal(success.updatedRecords, 1);
+    assert.equal(success.persistedRecords, 2);
+    const [rows] = await admin.query(
+      "SELECT id, label FROM v2_row_modes ORDER BY id",
+    );
+    assert.deepEqual(
+      rows.map(({ id, label }) => [id, label]),
+      [
+        [1, "update"],
+        [2, "新"],
+      ],
+    );
+  } finally {
+    await admin.query("DROP TABLE IF EXISTS v2_row_modes");
+    await rm(temp, { recursive: true, force: true });
+  }
+});

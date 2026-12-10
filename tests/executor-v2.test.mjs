@@ -26,13 +26,16 @@ const context = {
   schemaPrivileges: [],
 };
 function makeSession() {
+  const stored = new Map();
   const adapter = {
     database: "db",
     server: { lowerCaseTableNames: 0 },
     checkDatabase: vi.fn(async () => true),
     sqlPlanningContext: vi.fn(async () => context),
-    listSqlObjects: vi.fn(async () => []),
-    sqlObject: vi.fn(),
+    listSqlObjects: vi.fn(async () =>
+      [...stored.values()].map(({ object }) => object),
+    ),
+    sqlObject: vi.fn(async (ref) => stored.get(ref.name)),
     table: vi.fn(async () => undefined),
     dependencyKey: vi.fn(),
     parentExists: vi.fn(),
@@ -42,13 +45,23 @@ function makeSession() {
     adapter,
     preflight: vi.fn(),
     createTable: vi.fn(),
-    createSqlObject: vi.fn(async () => {}),
+    createSqlObject: vi.fn(async ({ ref, sql }) => {
+      const metadata = {
+        status: "available",
+        object: ref,
+        definition: { body: sql },
+        context: {},
+      };
+      stored.set(ref.name, metadata);
+      return { ...metadata, definition: { ...metadata.definition } };
+    }),
     begin: vi.fn(),
     insert: vi.fn(),
     commit: vi.fn(),
     rollback: vi.fn(),
     cancelActive: vi.fn(async () => {}),
     close: vi.fn(async () => {}),
+    stored,
   };
 }
 async function withFile(body, test) {
@@ -88,14 +101,14 @@ it("distinguishes confirmed objects from an uncertain create", async () =>
   withFile(
     "view@a\n|AS SELECT 1\n---\nview@b\n|AS SELECT 2\n---\n",
     async (file, session) => {
-      session.createSqlObject
-        .mockResolvedValueOnce(undefined)
-        .mockRejectedValueOnce(
-          new CbrfError("CBRF_V2_CREATE_UNCERTAIN", {
-            start: { line: 1, column: 1, byteOffset: 0 },
-            end: { line: 1, column: 1, byteOffset: 0 },
-          }),
-        );
+      const create = session.createSqlObject.getMockImplementation();
+      session.createSqlObject.mockImplementation(async (compiled) => {
+        if (compiled.ref.name === "a") return create(compiled);
+        throw new CbrfError("CBRF_V2_CREATE_UNCERTAIN", {
+          start: { line: 1, column: 1, byteOffset: 0 },
+          end: { line: 1, column: 1, byteOffset: 0 },
+        });
+      });
       const result = await executeImport(
         await planImportFile(file, session.adapter),
         session,
@@ -143,3 +156,33 @@ it("quotes account components without replacing routine-tail SECURITY", async ()
       }
     },
   ));
+
+it("refuses to proceed when a verified object changes between creates", async () =>
+  withFile(
+    "view@a\n|AS SELECT 1\n---\nview@b\n|AS SELECT 2\n---\n",
+    async (file, session) => {
+      const plan = await planImportFile(file, session.adapter);
+      const result = await executeImport(plan, session, {
+        beforeCreate: async (name) => {
+          if (name === "view:b")
+            session.stored.get("a").definition.body = "changed";
+        },
+      });
+      expect(result.diagnostics[0].code).toBe("PLAN_STALE");
+      expect(result.createdObjects).toEqual([{ kind: "view", name: "a" }]);
+      expect(session.createSqlObject).toHaveBeenCalledOnce();
+    },
+  ));
+
+it("rechecks the source immediately before submitting the first SQL object", async () =>
+  withFile("view@v\n|AS SELECT 1\n---\n", async (file, session) => {
+    const plan = await planImportFile(file, session.adapter);
+    const result = await executeImport(plan, session, {
+      beforeCreate: async () => {
+        await writeFile(file, "db\n%CBRF 2.0\nview@v\n|AS SELECT 2\n---\n");
+      },
+    });
+    expect(result.diagnostics[0].code).toBe("INPUT_CHANGED");
+    expect(session.createSqlObject).not.toHaveBeenCalled();
+    expect(session.begin).not.toHaveBeenCalled();
+  }));

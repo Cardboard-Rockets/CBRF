@@ -24,6 +24,7 @@ import {
 import type { TableMetadata } from "./mysql-schema.js";
 import { validatePlannedRecord, plannedValueChecks } from "./planner-values.js";
 import type {
+  AvailableSqlObject,
   SqlObjectReference,
   SqlObjectMetadataResult,
 } from "./mysql-object-metadata.js";
@@ -78,6 +79,7 @@ export interface ImportPlan {
   readonly version?: "2.0";
   readonly objects?: readonly PlannedSqlObject[];
   readonly sqlPhases?: {
+    readonly allowExistingTriggers: boolean;
     readonly beforeRows: readonly SqlObjectReference[];
     readonly afterRows: readonly SqlObjectReference[];
   };
@@ -100,19 +102,9 @@ const executionPlans = new WeakMap<
     adapter: PlannerAdapter,
     created: readonly string[],
     signal?: AbortSignal,
+    createdObjects?: readonly AvailableSqlObject[],
   ) => Promise<PlanFreshness>
 >();
-const sqlSourceChecks = new WeakMap<
-  ImportPlan,
-  (signal?: AbortSignal) => Promise<boolean>
->();
-export async function checkSqlPlanSource(
-  plan: ImportPlan,
-  signal?: AbortSignal,
-): Promise<boolean> {
-  const prove = sqlSourceChecks.get(plan);
-  return prove ? prove(signal) : false;
-}
 /** Executor boundary: objects imitating a ready plan are never accepted. */
 export function isPreparedImportPlan(plan: ImportPlan): boolean {
   return executionPlans.has(plan);
@@ -122,9 +114,12 @@ export async function checkExecutionFreshness(
   adapter: PlannerAdapter,
   created: readonly string[],
   signal?: AbortSignal,
+  createdObjects?: readonly AvailableSqlObject[],
 ): Promise<PlanFreshness> {
   const verify = executionPlans.get(plan);
-  return verify ? verify(adapter, created, signal) : { status: "unverifiable" };
+  return verify
+    ? verify(adapter, created, signal, createdObjects)
+    : { status: "unverifiable" };
 }
 const origin = pointSpan({ line: 1, column: 1, byteOffset: 0 });
 const fold = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
@@ -498,6 +493,7 @@ export async function planImportFile(
       current: PlannerAdapter,
       created: readonly string[],
       s?: AbortSignal,
+      createdObjects: readonly AvailableSqlObject[] = [],
     ): Promise<PlanFreshness> {
       abort(s);
       if (disposed) return { status: "unverifiable" };
@@ -546,6 +542,7 @@ export async function planImportFile(
             current,
             options.sqlObjectPolicy,
             s,
+            createdObjects,
           );
           if (
             fresh.status !== "ready" ||
@@ -566,6 +563,8 @@ export async function planImportFile(
             version: "2.0" as const,
             objects: frozen(sqlObjects.objects),
             sqlPhases: frozen({
+              allowExistingTriggers:
+                options.sqlObjectPolicy?.allowExistingTriggers === true,
               beforeRows: sqlObjects.beforeRows,
               afterRows: sqlObjects.afterRows,
             }),
@@ -588,12 +587,6 @@ export async function planImportFile(
       dispose,
     };
     executionPlans.set(plan, verifyFreshness);
-    if (sqlObjects)
-      sqlSourceChecks.set(
-        plan,
-        async (signal) =>
-          !disposed && (await fileHash(path, signal)) === sourceFingerprint,
-      );
     return Object.freeze(plan);
   } catch (error) {
     await dispose();

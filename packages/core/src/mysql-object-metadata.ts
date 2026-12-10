@@ -41,7 +41,7 @@ type ReadRows = (
   signal?: AbortSignal,
   showCreate?: boolean,
 ) => Promise<MetadataRow[]>;
-type AvailableObject = Extract<
+export type AvailableSqlObject = Extract<
   SqlObjectMetadataResult,
   { status: "available" }
 >;
@@ -166,7 +166,7 @@ export async function readSqlObject(
     (definition.schema !== undefined && definition.schema !== database)
   )
     return unavailable("identity-mismatch");
-  const context: AvailableObject["context"] = {
+  const context: AvailableSqlObject["context"] = {
     characterSetClient,
     collationConnection,
     ...(sqlMode === undefined ? {} : { sqlMode }),
@@ -216,7 +216,7 @@ export function compareSqlObjectMetadata(
     a.security !== b.security
   )
     return "incompatible";
-  const fields: Array<keyof AvailableObject["context"]> = [
+  const fields: Array<keyof AvailableSqlObject["context"]> = [
     "sqlMode",
     "characterSetClient",
     "collationConnection",

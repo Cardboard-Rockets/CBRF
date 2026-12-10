@@ -274,6 +274,8 @@ export async function runOperation(
             const result = await executeImport(plan, session, {
               ...plannerOptions,
               beforeCommit: () => save("commit-pending"),
+              afterCommitBeforeTriggers: () =>
+                save("post-commit-triggers-pending"),
               onProgress: ({ phase, processed }) =>
                 emit(
                   phase === "complete" ? "finalizing" : phase,

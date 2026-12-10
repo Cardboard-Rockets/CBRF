@@ -1,6 +1,7 @@
 import type { ParsedDocument } from "./parser.js";
 import type { PlannerAdapter } from "./planner.js";
 import type {
+  AvailableSqlObject,
   SqlObjectReference,
   SqlObjectMetadataResult,
 } from "./mysql-object-metadata.js";
@@ -8,6 +9,7 @@ import type { SqlObjectDefinition } from "./sql-object.js";
 import { objectSql } from "./sql-object.js";
 import { CbrfError, pointSpan, type Diagnostic } from "./model.js";
 import { createHash } from "node:crypto";
+import { exportSchemaFingerprint } from "./export-mysql-metadata.js";
 
 export interface SqlPlanningContext {
   account: string;
@@ -69,6 +71,7 @@ export async function planSqlObjects(
   adapter: PlannerAdapter,
   policy: SqlPlanningPolicy = {},
   signal?: AbortSignal,
+  created: readonly AvailableSqlObject[] = [],
 ): Promise<SqlPlanData> {
   const result: SqlPlanData = {
     status: "ready",
@@ -121,7 +124,26 @@ export async function planSqlObjects(
     problem("CBRF_V2_OBJECT_CONTEXT_UNAVAILABLE", undefined, true);
     return result;
   }
-  const objectInventory = [...(await adapter.listSqlObjects(signal))];
+  const inventory = [...(await adapter.listSqlObjects(signal))];
+  const byKey = new Map(inventory.map((ref) => [keyOf(ref), ref]));
+  const acknowledged = new Set<string>();
+  for (const acquired of created) {
+    const key = keyOf(acquired.object);
+    const ref = byKey.get(key);
+    if (
+      !ref ||
+      fingerprint(await adapter.sqlObject(ref, signal)) !==
+        fingerprint(acquired)
+    ) {
+      problem("CBRF_V2_OBJECT_INCOMPATIBLE", undefined, true);
+      return result;
+    }
+    acknowledged.add(key);
+  }
+  // Match the original inventory without losing evidence about our own writes.
+  const objectInventory = inventory.filter(
+    (ref) => !acknowledged.has(keyOf(ref)),
+  );
   const existing = new Map(
     objectInventory.map((object) => [keyOf(object), object]),
   );
@@ -134,7 +156,7 @@ export async function planSqlObjects(
     ...context.globalPrivileges,
   ]);
   const snapshots = new Map<string, SqlObjectMetadataResult>();
-  const tableSnapshots = new Map<string, unknown>();
+  const tableSnapshots = new Map<string, string>();
   const readExisting = async (ref: SqlObjectReference) => {
     const key = keyOf(ref);
     if (!snapshots.has(key))
@@ -278,7 +300,7 @@ export async function planSqlObjects(
       problem("CBRF_V2_OBJECT_CONTEXT_UNAVAILABLE", item, true);
       continue;
     }
-    if (!existingRef && item.kind === "view") {
+    if (!existingRef && item.kind === "view" && !acknowledged.has(key)) {
       const collision = await adapter.table(item.name, signal);
       if (collision) {
         problem("CBRF_V2_OBJECT_INCOMPATIBLE", item);
@@ -371,7 +393,7 @@ export async function planSqlObjects(
       } else if (kind === "relation") {
         const found = await adapter.table(name, signal);
         if (found) {
-          tableSnapshots.set(name, found);
+          tableSnapshots.set(name, exportSchemaFingerprint(found));
           out.dependencies.push("table:" + name);
         } else problem("CBRF_V2_OBJECT_DEPENDENCY_UNRESOLVED", item, true);
       } else if (!policy.allowDynamicDependencies) {

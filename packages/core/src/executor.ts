@@ -2,13 +2,15 @@ import {
   compileCreateSqlObject,
   type CompiledSqlObject,
 } from "./sql-object-compiler.js";
-import type { SqlObjectReference } from "./mysql-object-metadata.js";
+import type {
+  AvailableSqlObject,
+  SqlObjectReference,
+} from "./mysql-object-metadata.js";
 import { CbrfError, pointSpan, type Diagnostic } from "./model.js";
 import type { Definition } from "./parser.js";
 import {
   isPreparedImportPlan,
   checkExecutionFreshness,
-  checkSqlPlanSource,
   type ImportPlan,
   type PlannedRecord,
   type PlannedTable,
@@ -23,10 +25,11 @@ export interface ImportSession {
   readonly adapter: PlannerAdapter;
   preflight(tables: readonly PlannedTable[]): Promise<void>;
   createTable(definition: Definition): Promise<void>;
-  createSqlObject?(compiled: CompiledSqlObject): Promise<void>;
+  createSqlObject?(compiled: CompiledSqlObject): Promise<AvailableSqlObject>;
   begin(
     tables: readonly PlannedTable[],
     duplicateLocks?: boolean,
+    forbidActiveTriggers?: boolean,
   ): Promise<void>;
   insert(
     record: PlannedRecord,
@@ -45,6 +48,7 @@ export type ImportPhase =
   | "importing"
   | "cancelling"
   | "committing"
+  | "creating-triggers"
   | "rolling-back"
   | "complete";
 export interface ImportTableOutcome {
@@ -85,6 +89,7 @@ export interface ImportOptions {
   onProgress?: (progress: ImportProgress) => void;
   beforeCreate?: (name: string) => Promise<void>;
   beforeCommit?: () => Promise<void>;
+  afterCommitBeforeTriggers?: () => Promise<void>;
 }
 const origin = pointSpan({ line: 1, column: 1, byteOffset: 0 });
 const failure = (code: string) => new CbrfError(code, origin, "semantic");
@@ -119,6 +124,8 @@ export async function executeImport(
   let transaction = false;
   let commitStarted = false;
   let cancellation: Promise<void> | undefined;
+  const acknowledged: AvailableSqlObject[] = [];
+  let triggersPending = false;
   const notify = (next: ImportPhase) => {
     phase = next;
     try {
@@ -143,6 +150,8 @@ export async function executeImport(
       plan,
       session.adapter,
       result.createdTables,
+      undefined,
+      acknowledged,
     );
     if (freshness.status !== "current")
       throw failure(
@@ -197,13 +206,15 @@ export async function executeImport(
         if (!planned) throw failure("INVALID_IMPORT_PLAN");
         compiled.push(compileCreateSqlObject(planned, context));
       }
+      result.warnings.push(...plan.warnings);
       result.createdObjects = [];
       result.uncertainCreatedObjects = [];
     }
     let duplicateLocks = false;
+    let hasRows = false;
     for await (const record of plan.records()) {
       checkCancelled();
-      if (v2) throw failure("CBRF_V2_DATA_EXECUTOR_NOT_AVAILABLE");
+      hasRows = true;
       const mode = record.selection.mode;
       if (mode === "strict") continue;
       if (
@@ -221,13 +232,14 @@ export async function executeImport(
       generateCreateTable(session.adapter.database, table.definition);
     }
     await checkFresh();
-    if (!v2) await session.preflight(plan.tables);
+    if (!v2 || hasRows) await session.preflight(plan.tables);
     checkCancelled();
     for (const name of plan.createOrder) {
       await checkFresh();
       notify("creating");
       await options.beforeCreate?.(name);
-      checkCancelled();
+      if (v2) await checkFresh();
+      else checkCancelled();
       const table = plan.tables.find((t) => t.name === name)!;
       try {
         await session.createTable(table.definition);
@@ -240,16 +252,16 @@ export async function executeImport(
     }
     await checkFresh();
     checkCancelled();
-    if (v2) {
+    const createObjects = async (triggers: boolean) => {
       for (const object of compiled) {
+        if ((object.ref.kind === "trigger") !== triggers) continue;
         checkCancelled();
-        if (!(await checkSqlPlanSource(plan, options.signal)))
-          throw failure("INPUT_CHANGED");
-        notify("creating");
+        notify(triggers ? "creating-triggers" : "creating");
         await options.beforeCreate?.(object.ref.kind + ":" + object.ref.name);
-        checkCancelled();
+        await checkFresh();
         try {
-          await session.createSqlObject!(object);
+          const metadata = await session.createSqlObject!(object);
+          acknowledged.push(metadata);
           result.createdObjects!.push(object.ref);
         } catch (error) {
           if (
@@ -262,12 +274,24 @@ export async function executeImport(
         }
       }
       checkCancelled();
-      result.status = "SUCCESS";
-      return result;
+    };
+    if (v2) {
+      await createObjects(false);
+      if (!hasRows) {
+        await createObjects(true);
+        result.status = "SUCCESS";
+        return result;
+      }
     }
     // Mark before BEGIN: a lost response must never be treated as proof of no transaction.
     transaction = true;
-    await session.begin(plan.tables, duplicateLocks);
+    if (v2)
+      await session.begin(
+        plan.tables,
+        duplicateLocks,
+        !plan.sqlPhases!.allowExistingTriggers,
+      );
+    else await session.begin(plan.tables, duplicateLocks);
     await checkFresh();
     notify("importing");
     let inBatch = 0;
@@ -307,6 +331,7 @@ export async function executeImport(
     checkCancelled();
     await options.beforeCommit?.();
     checkCancelled();
+    if (v2) await checkFresh();
     // No observable cancellation window after commitStarted; callbacks may request abort safely.
     commitStarted = true;
     notify("committing");
@@ -319,9 +344,16 @@ export async function executeImport(
       throw error;
     }
     transaction = false;
-    result.status = "SUCCESS";
     result.transaction = "committed";
     result.persistedRecords = result.insertedRecords + result.updatedRecords;
+    if (v2 && compiled.some(({ ref }) => ref.kind === "trigger")) {
+      commitStarted = false;
+      triggersPending = true;
+      await options.afterCommitBeforeTriggers?.();
+      await createObjects(true);
+      triggersPending = false;
+    }
+    result.status = "SUCCESS";
   } catch (error) {
     if (error instanceof CbrfError) result.diagnostics.push(error.diagnostic);
     else result.diagnostics.push(failure("IMPORT_FAILED").diagnostic);
@@ -341,6 +373,8 @@ export async function executeImport(
       }
     } else if (!commitStarted)
       result.status = cancelling ? "CANCELLED" : "FAILED";
+    if (triggersPending)
+      result.warnings.push("CBRF_V2_ROWS_COMMITTED_TRIGGERS_INCOMPLETE");
     if (result.status === "OUTCOME_UNKNOWN")
       result.warnings.push("MANUAL_DATABASE_VERIFICATION_REQUIRED");
   } finally {

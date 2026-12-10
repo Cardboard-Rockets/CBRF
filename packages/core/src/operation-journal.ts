@@ -7,6 +7,7 @@ export type JournalPhase =
   | "running"
   | "write-pending"
   | "commit-pending"
+  | "post-commit-triggers-pending"
   | "publish-pending"
   | "finished";
 export interface OperationJournalEntry {
@@ -23,6 +24,7 @@ export interface InterruptedOperation {
     | "interrupted"
     | "database-check-required"
     | "commit-outcome-unknown"
+    | "rows-committed-triggers-check-required"
     | "destination-check-required";
 }
 export interface OperationJournal {
@@ -35,6 +37,7 @@ const phases = new Set([
   "running",
   "write-pending",
   "commit-pending",
+  "post-commit-triggers-pending",
   "publish-pending",
   "finished",
 ]);
@@ -94,11 +97,13 @@ export class FileOperationJournal implements OperationJournal {
           status:
             entry.phase === "commit-pending"
               ? "commit-outcome-unknown"
-              : entry.phase === "publish-pending"
-                ? "destination-check-required"
-                : entry.phase === "write-pending"
-                  ? "database-check-required"
-                  : "interrupted",
+              : entry.phase === "post-commit-triggers-pending"
+                ? "rows-committed-triggers-check-required"
+                : entry.phase === "publish-pending"
+                  ? "destination-check-required"
+                  : entry.phase === "write-pending"
+                    ? "database-check-required"
+                    : "interrupted",
         });
       } catch {
         // An unreadable or unrelated entry cannot trigger retries or mutation.

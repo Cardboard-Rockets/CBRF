@@ -13,6 +13,7 @@ import {
 import {
   listSqlObjects,
   readSqlObject,
+  type AvailableSqlObject,
   type SqlObjectReference,
   type SqlObjectMetadataResult,
 } from "./mysql-object-metadata.js";
@@ -1052,7 +1053,9 @@ export class MySQLImportSession {
       throw new ImportSessionError("IMPORT_DDL_IN_TRANSACTION");
     await this.#query(generateCreateTable(this.adapter.database, definition));
   }
-  async createSqlObject(compiled: CompiledSqlObject): Promise<void> {
+  async createSqlObject(
+    compiled: CompiledSqlObject,
+  ): Promise<AvailableSqlObject> {
     if (!isCompiledSqlObject(compiled))
       throw new ImportSessionError("INVALID_IMPORT_PLAN");
     if (this.#transaction)
@@ -1128,6 +1131,7 @@ export class MySQLImportSession {
             verified.definition.definerHost !== compiled.definerHost))
       )
         throw new ImportSessionError("CBRF_V2_CREATE_UNCERTAIN");
+      return verified;
     } catch (error) {
       const classified =
         acknowledged || (submitted && this.#cancelRequested)
@@ -1151,6 +1155,7 @@ export class MySQLImportSession {
   async begin(
     tables: readonly PlannedTable[],
     duplicateLocks = false,
+    forbidActiveTriggers = false,
   ): Promise<void> {
     if (this.#transaction) throw new ImportSessionError("IMPORT_SESSION_BUSY");
     this.#duplicateLocks = duplicateLocks;
@@ -1181,6 +1186,13 @@ export class MySQLImportSession {
       )
         break;
     }
+    if (
+      forbidActiveTriggers &&
+      [...this.#triggerEvents.values()].some(
+        (events) => events.has("INSERT") || events.has("UPDATE"),
+      )
+    )
+      throw new ImportSessionError("CBRF_V2_EXISTING_TRIGGERS");
   }
   async insert(
     record: PlannedRecord,
@@ -1503,6 +1515,7 @@ export class MySQLImportSession {
     this.#committing = true;
     await this.#query("COMMIT");
     this.#transaction = false;
+    this.#committing = false;
   }
   async rollback(): Promise<void> {
     await this.#query("ROLLBACK");

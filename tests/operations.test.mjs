@@ -81,6 +81,11 @@ it("distinguishes interrupted work from an unknown COMMIT outcome on restart", a
     { id: randomUUID(), operation: "validate", phase: "running" },
     { id: randomUUID(), operation: "import", phase: "write-pending" },
     { id: randomUUID(), operation: "import", phase: "commit-pending" },
+    {
+      id: randomUUID(),
+      operation: "import",
+      phase: "post-commit-triggers-pending",
+    },
     { id: randomUUID(), operation: "export", phase: "publish-pending" },
     { id: randomUUID(), operation: "export", phase: "finished" },
   ];
@@ -99,9 +104,10 @@ it("distinguishes interrupted work from an unknown COMMIT outcome on restart", a
       "database-check-required",
       "destination-check-required",
       "interrupted",
+      "rows-committed-triggers-check-required",
     ]);
     const files = await readdir(dir);
-    expect(files).toHaveLength(6);
+    expect(files).toHaveLength(7);
     for (const name of files)
       expect(await readFile(join(dir, name), "utf8")).not.toContain(
         "ignored-extra-field",

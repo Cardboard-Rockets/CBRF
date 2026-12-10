@@ -57,6 +57,33 @@ jobs:
       - run: npm run build
       - run: npm run check:mysql -- ${{ matrix.branch }}
 
+  mysql-cross-version:
+    name: MySQL ${{ matrix.source }} to ${{ matrix.target }} round trip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - source: "8.0"
+            target: "8.4"
+          - source: "8.4"
+            target: "9.7"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check:mysql -- "$CBRF_TEST_SOURCE_BRANCH"
+        env:
+          CBRF_TEST_SOURCE_BRANCH: ${{ matrix.source }}
+          CBRF_TEST_DESTINATION_BRANCH: ${{ matrix.target }}
+
   secrets:
     name: Secret scan
     runs-on: ubuntu-24.04

@@ -74,54 +74,84 @@ async function waitForMySQL(container) {
   throw new Error("MySQL did not become ready within 180 seconds.");
 }
 
+async function startMySQL(container, image) {
+  await docker([
+    "create",
+    "--name",
+    container,
+    "--publish",
+    "127.0.0.1::3306",
+    "--tmpfs",
+    "/var/lib/mysql",
+    "--env",
+    "MYSQL_ALLOW_EMPTY_PASSWORD=yes",
+    "--env",
+    "MYSQL_ROOT_HOST=%",
+    "--env",
+    `MYSQL_DATABASE=${database}`,
+    image,
+  ]);
+  stop.signal.throwIfAborted();
+  await docker(["start", container]);
+}
+
+async function verifiedInstance(container, image) {
+  const version = await waitForMySQL(container);
+  const expected = image.split("@")[0].split(":")[1];
+  // Emergency four-part image releases can report the three-part server version.
+  const build = version.split("-")[0];
+  if (build !== expected && build !== expected.split(".").slice(0, 3).join("."))
+    throw new Error(`Expected MySQL ${expected}, got ${version}.`);
+  const bindings = JSON.parse(
+    await docker([
+      "inspect",
+      "--format",
+      "{{json .NetworkSettings.Ports}}",
+      container,
+    ]),
+  );
+  const [binding] = bindings["3306/tcp"] ?? [];
+  if (binding?.HostIp !== "127.0.0.1" || !/^\d+$/.test(binding.HostPort ?? ""))
+    throw new Error("Isolated MySQL port was not published on loopback.");
+  return { version, port: binding.HostPort };
+}
+
 async function checkMySQL(branch, image) {
   stop.signal.throwIfAborted();
+  const destinationBranch = process.env.CBRF_TEST_DESTINATION_BRANCH ?? branch;
+  if (!Object.hasOwn(images, destinationBranch))
+    throw new Error(
+      "Unknown destination branch for the isolated MySQL round-trip.",
+    );
+  const destinationImage = images[destinationBranch];
   await docker(["pull", image], 300_000);
+  if (destinationImage !== image)
+    await docker(["pull", destinationImage], 300_000);
   stop.signal.throwIfAborted();
   const container = `cbrf-stage1-${randomUUID()}`;
+  const target = `cbrf-v2-target-${randomUUID()}`;
   let version;
+  let destinationVersion;
   let failure;
   let credentialDirectory;
   try {
-    await docker([
-      "create",
-      "--name",
-      container,
-      "--publish",
-      "127.0.0.1::3306",
-      "--tmpfs",
-      "/var/lib/mysql",
-      "--env",
-      "MYSQL_ALLOW_EMPTY_PASSWORD=yes",
-      "--env",
-      "MYSQL_ROOT_HOST=%",
-      "--env",
-      `MYSQL_DATABASE=${database}`,
-      image,
+    // Separate named containers and tmpfs volumes, same schema name on each.
+    await Promise.allSettled([
+      startMySQL(container, image),
+      startMySQL(target, destinationImage),
+    ]).then((results) => {
+      for (const result of results)
+        if (result.status === "rejected") throw result.reason;
+    });
+    const [source, destination] = await Promise.all([
+      verifiedInstance(container, image),
+      verifiedInstance(target, destinationImage),
     ]);
-    stop.signal.throwIfAborted();
-    await docker(["start", container]);
-    version = await waitForMySQL(container);
-    stop.signal.throwIfAborted();
-    const expected = image.split("@")[0].split(":")[1];
-    // Emergency four-part image releases can report the three-part server version.
-    const build = version.split("-")[0];
-    if (
-      build !== expected &&
-      build !== expected.split(".").slice(0, 3).join(".")
-    ) {
-      throw new Error(`Expected MySQL ${expected}, got ${version}.`);
-    }
-    const bindings = JSON.parse(
-      await docker([
-        "inspect",
-        "--format",
-        "{{json .NetworkSettings.Ports}}",
-        container,
-      ]),
-    );
-    const port = bindings["3306/tcp"]?.[0]?.HostPort;
-    if (!port) throw new Error("Isolated MySQL port was not published.");
+    ({ version } = source);
+    destinationVersion = destination.version;
+    if (source.port === destination.port)
+      throw new Error("Round-trip source and target share the same port.");
+    const { port } = source;
     const caOutput = await docker([
       "exec",
       container,
@@ -188,6 +218,7 @@ async function checkMySQL(branch, image) {
           ...process.env,
           CBRF_TEST_ISOLATED: "yes",
           CBRF_TEST_PORT: port,
+          CBRF_TEST_TARGET_PORT: destination.port,
           CBRF_TEST_BRANCH: branch,
           CBRF_TEST_CA: ca,
           CBRF_TEST_SERVER_NAME: serverName,
@@ -206,29 +237,41 @@ async function checkMySQL(branch, image) {
     console.log(integration.stdout);
   } catch (error) {
     const reason = error.name === "AbortError" ? (error.cause ?? error) : error;
-    const logs = await docker(["logs", "--tail", "20", container]).catch(
-      () => "",
+    const logs = await Promise.all(
+      [container, target].map((name) =>
+        docker(["logs", "--tail", "15", name]).catch(() => ""),
+      ),
     );
     failure = new Error(
-      [`MySQL ${branch}: ${reason.message}`, logs].filter(Boolean).join("\n"),
+      [`MySQL ${branch} → ${destinationBranch}: ${reason.message}`, ...logs]
+        .filter(Boolean)
+        .join("\n"),
       { cause: error },
     );
   } finally {
-    if (credentialDirectory)
-      await rm(credentialDirectory, { recursive: true, force: true });
-    await docker(["rm", "--force", "--volumes", container]).catch((error) => {
-      if (!error.stderr?.includes(`No such container: ${container}`)) {
-        throw new Error(
-          [failure?.message, error.message].filter(Boolean).join("\n"),
-          { cause: error },
+    const cleanup = await Promise.allSettled([
+      ...(credentialDirectory
+        ? [rm(credentialDirectory, { recursive: true, force: true })]
+        : []),
+      ...[container, target].map((name) =>
+        docker(["rm", "--force", "--volumes", name]).catch((error) => {
+          if (!error.stderr?.includes(`No such container: ${name}`))
+            throw error;
+        }),
+      ),
+    ]);
+    for (const result of cleanup) {
+      if (result.status === "rejected")
+        failure = new Error(
+          [failure?.message, result.reason.message].filter(Boolean).join("\n"),
+          { cause: result.reason },
         );
-      }
-    });
+    }
   }
   if (failure) throw failure;
   stop.signal.throwIfAborted();
   console.log(
-    `MySQL ${version} | isolated adapter/comparator integration passed`,
+    `MySQL ${version} → ${destinationVersion} | isolated adapter and round-trip integration passed`,
   );
 }
 

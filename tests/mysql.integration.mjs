@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import { registerExecutorTests } from "./executor-real.integration.mjs";
+import {
+  roundTripDdl,
+  seedRoundTrip,
+  roundTripObjects,
+  roundTripRefs,
+} from "./roundtrip-fixtures.mjs";
 import { mkdtemp, writeFile, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2042,5 +2048,202 @@ test("CBRF 2.0 applies strict, skip and update row modes with rollback", async (
   } finally {
     await admin.query("DROP TABLE IF EXISTS v2_row_modes");
     await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("CBRF 2.0 round-trips schema, rows and SQL behavior between Oracle MySQL servers", async () => {
+  const targetPort = Number(process.env.CBRF_TEST_TARGET_PORT);
+  assert.ok(
+    Number.isInteger(targetPort) && targetPort > 0 && targetPort !== port,
+  );
+  const targetOptions = { ...options, port: targetPort };
+  const path = await mkdtemp(join(tmpdir(), "cbrf-v2-server-roundtrip-"));
+  const file = join(path, "source.cbrf");
+  const replica = join(path, "replica.cbrf");
+  const client = (endpoint) =>
+    mysql.createConnection({
+      host,
+      port: endpoint,
+      user: "root",
+      password: "",
+      database,
+      multipleStatements: false,
+      supportBigNumbers: true,
+      bigNumberStrings: true,
+    });
+  const start = await client(port);
+  const finish = await client(targetPort);
+  const readOnly = await MySQLAdapter.connect(targetOptions);
+  const settings = {
+    version: "2.0",
+    mode: "both",
+    tables: ["rt_child", "rt_audit"],
+    objects: roundTripRefs,
+    dependencyPolicy: "include",
+  };
+  const summary = async (server) =>
+    (
+      await server.query(
+        "SELECT DATABASE() AS db, VERSION() AS version, @@server_uuid AS uuid",
+      )
+    )[0][0];
+  const inventory = async (server) =>
+    (
+      await server.query(
+        "SELECT TABLE_NAME FROM information_schema.TABLES WHERE BINARY TABLE_SCHEMA=BINARY ? ORDER BY TABLE_NAME",
+        [database],
+      )
+    )[0].map(({ TABLE_NAME }) => TABLE_NAME);
+  const preserve = async (connection) => {
+    const [[view]] = await connection.query(
+      "SELECT label, adjusted FROM rt_labels",
+    );
+    await connection.query("SET @rt_running=9");
+    await connection.query("CALL rt_accumulate(7, @rt_doubled, @rt_running)");
+    const [[routine]] = await connection.query(
+      "SELECT @rt_doubled AS doubled, @rt_running AS running",
+    );
+    return { view, routine };
+  };
+  const triggerBehavior = async (connection) => {
+    await connection.query(
+      "INSERT INTO rt_child VALUES (19, 1, 0.000000, 'Триггеры')",
+    );
+    const [[child]] = await connection.query(
+      "SELECT label, score FROM rt_child WHERE id=19",
+    );
+    const [audit] = await connection.query(
+      "SELECT phase FROM rt_audit WHERE child_id=19 ORDER BY phase",
+    );
+    const [order] = await connection.query(
+      "SELECT TRIGGER_NAME, ACTION_ORDER FROM information_schema.TRIGGERS WHERE BINARY TRIGGER_SCHEMA=BINARY ? AND EVENT_OBJECT_TABLE='rt_child' ORDER BY ACTION_TIMING, ACTION_ORDER",
+      [database],
+    );
+    return {
+      child,
+      audit,
+      order: order.map(({ TRIGGER_NAME, ACTION_ORDER }) => [
+        TRIGGER_NAME,
+        Number(ACTION_ORDER),
+      ]),
+    };
+  };
+  try {
+    const sourceInfo = await summary(start);
+    const targetInfo = await summary(finish);
+    assert.equal(sourceInfo.db, database);
+    assert.equal(targetInfo.db, database);
+    assert.notEqual(sourceInfo.uuid, targetInfo.uuid);
+    await start.query(
+      "SET SESSION sql_mode = 'STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION'",
+    );
+    await start.query("SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci");
+    for (const statement of [
+      ...roundTripDdl,
+      ...seedRoundTrip,
+      ...roundTripObjects,
+    ])
+      await start.query(statement);
+    const exported = await exportFile(
+      file,
+      await MySQLExportSession.connect(options),
+      settings,
+    );
+    assert.equal(exported.status, "exported");
+    assert.deepEqual(exported.tables, ["rt_audit", "rt_child", "rt_parent"]);
+    assert.equal(exported.rows, 3);
+    assert.equal(exported.objects.length, roundTripRefs.length);
+    assert.deepEqual(exported.omittedDependencies, []);
+
+    // A conflicting destination must not be modified, even if execution is requested.
+    await finish.query("CREATE VIEW rt_detail AS SELECT -1 AS id");
+    const conflict = await planImportFile(file, readOnly);
+    assert.notEqual(conflict.status, "ready");
+    const refused = await executeImport(
+      conflict,
+      await MySQLImportSession.connect(targetOptions),
+    );
+    assert.deepEqual(refused.createdTables, []);
+    assert.deepEqual(await inventory(finish), ["rt_detail"]);
+    await finish.query("DROP VIEW rt_detail");
+
+    const planned = await planImportFile(file, readOnly);
+    assert.equal(planned.status, "ready", JSON.stringify(planned.diagnostics));
+    assert.deepEqual(await inventory(finish), []);
+    const result = await executeImport(
+      planned,
+      await MySQLImportSession.connect(targetOptions),
+    );
+    assert.equal(result.status, "SUCCESS", JSON.stringify(result.diagnostics));
+    assert.equal(result.persistedRecords, 3);
+    assert.equal(result.createdObjects.length, roundTripRefs.length);
+    const [[audit]] = await finish.query("SELECT COUNT(*) AS n FROM rt_audit");
+    assert.equal(String(audit.n), "1");
+
+    const exportedAgain = await exportFile(
+      replica,
+      await MySQLExportSession.connect(targetOptions),
+      settings,
+    );
+    assert.equal(exportedAgain.status, "exported");
+    assert.deepEqual(
+      await readFile(replica),
+      await readFile(file),
+      "Canonical structure, data and object metadata must round-trip exactly",
+    );
+    const returned = await preserve(finish);
+    assert.deepEqual(returned, await preserve(start));
+    assert.equal(returned.view.adjusted, "123456789013.123457");
+    assert.equal(Number(returned.routine.doubled), 14);
+    assert.equal(Number(returned.routine.running), 23);
+    const triggers = await triggerBehavior(finish);
+    assert.deepEqual(triggers, await triggerBehavior(start));
+    assert.equal(triggers.child.label, "Триггеры");
+    assert.equal(triggers.child.score, "2.000000");
+    assert.deepEqual(
+      triggers.audit.map(({ phase }) => phase),
+      [1, 2],
+    );
+
+    const toCancel = join(path, "cancel.cbrf");
+    await writeFile(
+      toCancel,
+      [
+        database,
+        "%CBRF 2.0",
+        "|rt_parent|",
+        "|id",
+        "|label",
+        "---",
+        '!"2"',
+        '!"rollback"',
+        "---",
+        "",
+      ].join("\n"),
+    );
+    const pending = await planImportFile(toCancel, readOnly);
+    assert.equal(pending.status, "ready", JSON.stringify(pending.diagnostics));
+    const controller = new AbortController();
+    const cancelled = await executeImport(
+      pending,
+      await MySQLImportSession.connect(targetOptions),
+      {
+        signal: controller.signal,
+        beforeCommit: async () => {
+          controller.abort();
+        },
+      },
+    );
+    assert.equal(cancelled.status, "CANCELLED");
+    assert.equal(cancelled.transaction, "rolled-back");
+    assert.equal(cancelled.persistedRecords, 0);
+    const [[count]] = await finish.query(
+      "SELECT COUNT(*) AS n FROM rt_parent WHERE id=2",
+    );
+    assert.equal(String(count.n), "0");
+  } finally {
+    await readOnly.close();
+    await Promise.all([start.end(), finish.end()]);
+    await rm(path, { recursive: true, force: true });
   }
 });

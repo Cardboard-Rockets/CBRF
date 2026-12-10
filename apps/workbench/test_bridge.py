@@ -64,13 +64,49 @@ class BridgeSmoke(unittest.TestCase):
             self.assertIn("error", result)
             self.assertNotIn("status", result)
 
+    def test_validate_v2_sql_without_a_server(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "v2.cbrf"
+            path.write_text("fixture_db\n%CBRF 2.0\nview@view_test\n|AS SELECT 1\n---\n",
+                            encoding="utf-8")
+            result = self.plugin._run_bridge({"operation": "validate", "file": str(path)})
+            self.assertEqual(result.get("status"), "needs-server", result)
+            self.assertIn("Operation: validate", result["text"])
+
+    def test_bridge_rejects_malformed_object_and_policy_before_network_io(self):
+        connection = {"host": "127.0.0.1", "port": 1, "user": "test",
+                      "database": "fixture_db", "password": "do-not-log-this", "tls": False}
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(pathlib.Path(directory) / "test.cbrf")
+            export = {"operation": "export", "file": path, "connection": connection,
+                      "version": "2.0", "mode": "structure"}
+            dry_run = {"operation": "dry-run", "file": path, "connection": connection}
+            for case in (
+                dict(export, version="3.0"),
+                dict(export, objects=[{"kind": "table", "name": "invalid"}]),
+                dict(export, mode="data", objects=[{"kind": "view", "name": "test"}]),
+                dict(export, objects=[{"kind": "view", "name": "x", "sql": "unexpected"}]),
+                dict(export, objects=[{"kind": "view", "name": "x"}] * 2),
+                dict(export, tables=[], objects=[]),
+                dict(export, dependencyPolicy="whatever"),
+                dict(dry_run, sqlObjectPolicy={"allowExistingTriggers": "true"}),
+                dict(dry_run, sqlObjectPolicy={"allowDynamicDependencies": True}),
+                dict(dry_run, sqlObjectPolicy={"definer": "someone_else"}),
+            ):
+                with self.subTest(case=case):
+                    result = self.plugin._run_bridge(case)
+                    self.assertEqual(result, {"error":
+                        "CBRF could not finish. Check the settings and file access."})
+                    self.assertNotIn("do-not-log-this", repr(result))
+
 
 class ExportFlow(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.plugin = load_built_plugin()
 
-    def make_window(self, path, selected=0, stale=False):
+    def make_window(self, path, selected=0, stale=False, version=0,
+                    mode=2, object_selection=0, stale_objects=False):
         events = []
         window = self.plugin.CbrfWindow.__new__(self.plugin.CbrfWindow)
         window.export = True
@@ -83,7 +119,12 @@ class ExportFlow(unittest.TestCase):
         window.table_scope = None if stale else window._scope(options)
         window.connection = lambda _: options
         window.tables = types.SimpleNamespace(get_selected_index=lambda: selected)
-        window.mode = types.SimpleNamespace(get_selected_index=lambda: 2)
+        window.mode = types.SimpleNamespace(get_selected_index=lambda: mode)
+        window.version = types.SimpleNamespace(get_selected_index=lambda: version)
+        window.objects = types.SimpleNamespace(get_selected_index=lambda: object_selection)
+        window.object_refs = [{"kind": "view", "name": "with:colon"},
+                              {"kind": "procedure", "name": "routine"}]
+        window.object_scope = None if stale_objects else window._scope(options)
         window.status = types.SimpleNamespace(set_text=lambda text: events.append(("status", text)))
         window._file_picker = lambda save: events.append(("picker", save)) or path
         window._start = lambda request, _: events.append(("operation", request))
@@ -107,10 +148,100 @@ class ExportFlow(unittest.TestCase):
             self.assertEqual(events[1][1]["tables"], ["sample"])
             self.assertEqual(events[1][1]["mode"], "data")
 
+    def test_v2_export_sends_typed_objects_and_no_explicit_tables_for_object_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(pathlib.Path(directory) / "test.cbrf")
+            window, events = self.make_window(path, version=1, mode=1, object_selection=3)
+            window.operate("export")
+            request = events[1][1]
+            self.assertEqual(request["version"], "2.0")
+            self.assertEqual(request["mode"], "structure")
+            self.assertEqual(request["tables"], [])
+            self.assertEqual(request["objects"][0], {"kind": "view", "name": "with:colon"})
+
+    def test_data_only_does_not_send_sql_objects(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(pathlib.Path(directory) / "test.cbrf")
+            window, events = self.make_window(path, version=1, mode=2, object_selection=3)
+            window.operate("export")
+            self.assertNotIn("objects", events[1][1])
+
+    def test_stale_object_selection_stops_before_save_dialog(self):
+        window, events = self.make_window(None, version=1, mode=1,
+                                          object_selection=2, stale_objects=True)
+        window.operate("export")
+        self.assertEqual([kind for kind, _ in events], ["status"])
+
+    def test_dependency_choice_is_explicit_and_never_asks_save_path_again(self):
+        self.plugin.mforms.ResultOk = 1
+        self.plugin.mforms.ResultOther = -1
+        for answer, policy in ((0, None), (1, "include"), (-1, "exclude")):
+            with self.subTest(answer=answer):
+                window, events = self.make_window(None)
+                window._render = lambda result: events.append(("report", result))
+                self.plugin.mforms.Utilities = types.SimpleNamespace(show_warning=lambda *_: answer)
+                request = {"operation": "export", "file": "/existing-request.cbrf"}
+                window._confirm_dependencies(request, {"status": "needs-dependency-choice",
+                                                        "missingDependencies": ["view:dependent"]})
+                self.assertEqual(events[0][0], "report")
+                if policy:
+                    self.assertEqual(events[1], ("operation", dict(request, dependencyPolicy=policy)))
+                else:
+                    self.assertEqual(len(events), 1)
+                self.assertNotIn("dependencyPolicy", request)
+
     def test_stale_table_selection_is_rejected_without_opening_save_dialog(self):
         window, events = self.make_window(None, selected=1, stale=True)
         window.operate("export")
         self.assertEqual([kind for kind, _ in events], ["status"])
+
+
+class ImportFlow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.plugin = load_built_plugin()
+
+    def test_preview_keeps_header_target_policy_and_requires_approval_to_write(self):
+        for approved in (False, True):
+            with self.subTest(approved=approved), tempfile.TemporaryDirectory() as directory:
+                path = pathlib.Path(directory) / "test.cbrf"
+                path.write_text("header_db\n%CBRF 2.0\n", encoding="utf-8")
+                window = self.plugin.CbrfWindow.__new__(self.plugin.CbrfWindow)
+                window.export = False
+                window.busy = False
+                window.locale = "en"
+                window.journal = "/test/operations"
+                window.definer = types.SimpleNamespace(get_selected_index=lambda: 1)
+                window.allow_triggers = types.SimpleNamespace(get_active=lambda: True)
+                window.file = types.SimpleNamespace(get_string_value=lambda: str(path))
+                window.connection = lambda _: {"host": "localhost", "port": 3306,
+                                                "user": "tester", "database": ""}
+                events, messages = [], []
+                window._start = lambda request, next_step: events.append((request, next_step))
+                window._render = lambda _: None
+                self.plugin.mforms.ResultOk = 1
+                self.plugin.mforms.Utilities = types.SimpleNamespace(
+                    show_warning=lambda title, detail, *_: messages.append((title, detail)) or int(approved))
+                window.operate("import")
+                preview, confirm = events[0]
+                self.assertEqual(preview["operation"], "dry-run")
+                self.assertTrue(preview["preparing"])
+                self.assertEqual(preview["sqlObjectPolicy"],
+                                 {"definer": "current-user", "allowExistingTriggers": True})
+                self.assertFalse(preview["connection"]["database"])
+                confirm({"status": "success", "version": "2.0", "database": "header_db",
+                         "sha": "a" * 64, "planned": 1})
+                self.assertIn("localhost:3306/header_db", messages[0][1])
+                self.assertIn("trusted source", messages[0][1])
+                self.assertIn("Existing triggers", messages[0][1])
+                if approved:
+                    execute = events[1][0]
+                    self.assertEqual(execute["operation"], "import")
+                    self.assertTrue(execute["confirmed"])
+                    self.assertEqual(execute["sha"], "a" * 64)
+                    self.assertEqual(execute["sqlObjectPolicy"], preview["sqlObjectPolicy"])
+                else:
+                    self.assertEqual(len(events), 1)
 
 
 if __name__ == "__main__":

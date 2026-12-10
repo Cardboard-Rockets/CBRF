@@ -9,6 +9,7 @@ on:
       - "scripts/**"
       - "tests/**"
       - "package*.json"
+      - ".gitattributes"
       - ".github/workflows/platforms.yml"
   pull_request:
     paths:
@@ -17,6 +18,7 @@ on:
       - "scripts/**"
       - "tests/**"
       - "package*.json"
+      - ".gitattributes"
       - ".github/workflows/platforms.yml"
 
 permissions:

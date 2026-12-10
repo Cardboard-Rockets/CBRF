@@ -1,0 +1,6 @@
+cbrf_stage1
+%CBRF 2.0
+view@late_meta
+|AS SELECT 1
+|%ALGORITHM "MERGE"
+---

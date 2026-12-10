@@ -3,6 +3,7 @@ import { registerExecutorTests } from "./executor-real.integration.mjs";
 import { mkdtemp, writeFile, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { URL } from "node:url";
 import { createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
 import process from "node:process";
@@ -1486,5 +1487,110 @@ test("import confirmation cannot be reused if the on-disk input changes", async 
     assert.equal(await adapter.table("op_confirmed_hash"), undefined);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CBRF 2.0 object profile examples compile and expose metadata on real MySQL", async () => {
+  const connection = await mysql.createConnection({
+    host,
+    port,
+    user: "root",
+    database,
+    multipleStatements: false,
+  });
+  const sqlMode = "ANSI_QUOTES,NO_BACKSLASH_ESCAPES";
+  try {
+    await connection.query(
+      "CREATE TABLE spec_items (id INT PRIMARY KEY, label VARCHAR(40) NOT NULL, active INT NOT NULL) ENGINE=InnoDB",
+    );
+
+    const fixture = await readFile(
+      new URL("./fixtures/format-v2/mysql-object-spec.cbrf", import.meta.url),
+      "utf8",
+    );
+    // Fixture glue only: the names and options below are fixed test constants.
+    // Product parsing and SQL compilation are intentionally not used here.
+    const expected = [
+      [
+        "view@spec_active",
+        "CREATE ALGORITHM=UNDEFINED SQL SECURITY INVOKER VIEW spec_active",
+      ],
+      ["trigger@spec_before", "CREATE TRIGGER spec_before"],
+      ["trigger@spec_before_second", "CREATE TRIGGER spec_before_second"],
+      ["procedure@spec_sum", "CREATE PROCEDURE spec_sum"],
+      ["function@spec_double", "CREATE FUNCTION spec_double"],
+    ];
+    const blocks = fixture.split("\n---\n").filter((block) => block.trim());
+    assert.equal(blocks.length, expected.length);
+    for (const [index, [header, create]] of expected.entries()) {
+      const fileLines = blocks[index].split("\n");
+      if (index === 0) {
+        assert.deepEqual(fileLines.splice(0, 2), [database, "%CBRF 2.0"]);
+      }
+      assert.equal(fileLines.shift(), header);
+      const sqlLines = fileLines.filter((line) => !line.startsWith("|%"));
+      assert.ok(sqlLines.every((line) => line.startsWith("|")));
+      if (header === "procedure@spec_sum") {
+        await connection.query("SET SESSION sql_mode = ?", [sqlMode]);
+      }
+      await connection.query(
+        create + " " + sqlLines.map((line) => line.slice(1)).join("\n"),
+      );
+    }
+
+    const [[view]] = await connection.query("SHOW CREATE VIEW spec_active");
+    assert.match(view["Create View"], /ALGORITHM=UNDEFINED/i);
+    assert.match(view["Create View"], /SQL SECURITY INVOKER/i);
+    assert.equal(view.character_set_client, "utf8mb4");
+    assert.ok(view.collation_connection);
+    const [[procedure]] = await connection.query(
+      "SHOW CREATE PROCEDURE spec_sum",
+    );
+    assert.match(procedure["Create Procedure"], /INOUT\s+/i);
+    for (const mode of sqlMode.split(",")) {
+      assert.ok(procedure.sql_mode.split(",").includes(mode));
+    }
+    assert.ok(procedure["Database Collation"]);
+    const [[routine]] = await connection.query(
+      "SHOW CREATE FUNCTION spec_double",
+    );
+    assert.match(routine["Create Function"], /RETURNS\s+int/i);
+    const [[trigger]] = await connection.query(
+      "SHOW CREATE TRIGGER spec_before",
+    );
+    assert.match(trigger["SQL Original Statement"], /FOR EACH ROW/i);
+    const [order] = await connection.query(
+      "SELECT TRIGGER_NAME, ACTION_ORDER FROM INFORMATION_SCHEMA.TRIGGERS WHERE TRIGGER_SCHEMA = ? AND EVENT_OBJECT_TABLE = 'spec_items' ORDER BY ACTION_ORDER",
+      [database],
+    );
+    assert.deepEqual(
+      order.map((row) => [row.TRIGGER_NAME, Number(row.ACTION_ORDER)]),
+      [
+        ["spec_before", 1],
+        ["spec_before_second", 2],
+      ],
+    );
+
+    // Execute only these hand-authored fixtures on the verified isolated server.
+    await connection.query("INSERT INTO spec_items VALUES (1, ' test ', 1)");
+    const [[row]] = await connection.query("SELECT label FROM spec_active");
+    assert.equal(row.label, "test!");
+    const [[twice]] = await connection.query("SELECT spec_double(4) AS value");
+    assert.equal(twice.value, 8);
+    await connection.query("SET @spec_bonus = 2");
+    await connection.query("CALL spec_sum(1, @spec_len, @spec_bonus)");
+    const [[result]] = await connection.query(
+      "SELECT @spec_len AS len, @spec_bonus AS bonus",
+    );
+    assert.deepEqual([Number(result.len), Number(result.bonus)], [5, 3]);
+  } finally {
+    try {
+      await connection.query("DROP VIEW IF EXISTS spec_active");
+      await connection.query("DROP PROCEDURE IF EXISTS spec_sum");
+      await connection.query("DROP FUNCTION IF EXISTS spec_double");
+      await connection.query("DROP TABLE IF EXISTS spec_items");
+    } finally {
+      await connection.end();
+    }
   }
 });

@@ -1,0 +1,25 @@
+{
+  "mysql-object-spec.cbrf": {
+    "version": "2.0",
+    "status": "accepted-by-envelope",
+    "objects": [
+      ["view", "spec_active", 3],
+      ["trigger", "spec_before", 10],
+      ["trigger", "spec_before_second", 18],
+      ["procedure", "spec_sum", 24],
+      ["function", "spec_double", 38]
+    ]
+  },
+  "second-statement.cbrf": {
+    "version": "2.0",
+    "status": "invalid",
+    "phase": "sql-boundary",
+    "line": 5
+  },
+  "late-metadata.cbrf": {
+    "version": "2.0",
+    "status": "invalid",
+    "phase": "envelope",
+    "line": 5
+  }
+}

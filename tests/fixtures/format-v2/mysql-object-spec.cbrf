@@ -1,0 +1,44 @@
+cbrf_stage1
+%CBRF 2.0
+view@spec_active
+|%ALGORITHM "UNDEFINED"
+|%SQL_SECURITY "INVOKER"
+|(id, label) AS
+|SELECT id, label FROM spec_items WHERE active = 1
+|WITH CASCADED CHECK OPTION
+---
+trigger@spec_before
+|%ACTION_ORDER 1
+|BEFORE INSERT ON spec_items
+|FOR EACH ROW
+|BEGIN
+|    SET NEW.label = TRIM(NEW.label);
+|END
+---
+trigger@spec_before_second
+|%ACTION_ORDER 2
+|BEFORE INSERT ON spec_items
+|FOR EACH ROW FOLLOWS spec_before
+|SET NEW.label = CONCAT(NEW.label, '!');
+---
+procedure@spec_sum
+|%SQL_MODE "ANSI_QUOTES,NO_BACKSLASH_ESCAPES"
+|(IN p_id INT, OUT p_len INT, INOUT p_bonus INT)
+|READS SQL DATA
+|BEGIN
+|    IF p_id > 0 THEN
+|        SELECT CHAR_LENGTH("label") INTO p_len FROM spec_items WHERE id = p_id;
+|    ELSE
+|        SET p_len = CHAR_LENGTH('знак; END');
+|    END IF;
+|
+|    SET p_bonus = p_bonus + 1;
+|END
+---
+function@spec_double
+|(p_value INT)
+|RETURNS INT
+|DETERMINISTIC
+|NO SQL
+|RETURN p_value * 2
+---

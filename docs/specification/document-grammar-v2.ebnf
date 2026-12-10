@@ -1,0 +1,36 @@
+(* CBRF 2.0 envelope. With the substitutions below, reuse unchanged
+   lexical and table productions from document-grammar.ebnf (1.0).
+   Additional context rules are in object-profile-v2.md. *)
+document = [ BOM ], identifier, ( EOF | EOL, body ) ;
+body = [ version-line ], { item }, [ trailing-trivia ], EOF ;
+version-line = H, "%CBRF", H1, ( "1.0" | "2.0" ), H, ( EOL | EOF ) ;
+item = trivia | definition | selection | record | object-block ;
+object-block = object-header, EOL, { object-row }, terminator ;
+object-header = H, ( "view@" | "trigger@" | "procedure@" | "function@" ),
+                identifier, H ;
+object-row = trivia | metadata-row | sql-row ;
+metadata-row = H, "|%", meta-key, H1, meta-value, H, EOL ;
+meta-key = "ALGORITHM" | "SQL_SECURITY" | "DEFINER_USER" | "DEFINER_HOST"
+         | "SQL_MODE" | "CHARACTER_SET_CLIENT" | "COLLATION_CONNECTION"
+         | "DATABASE_COLLATION" | "ACTION_ORDER" ;
+meta-value = string | positive-integer ;
+positive-integer = nonzero-digit, { digit } ;
+nonzero-digit = "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+sql-row = H, "|", ? next character is not percent ?,
+          { non-EOL }, EOL ;
+
+(* Context:
+   1. An object-block is legal only with explicit version 2.0 on physical line 2.
+      Missing version means 1.0; unknown, late and duplicate directives fail.
+   2. Only a bare * means wildcard in 2.0. A quoted * is a column name.
+      The legacy 1.0 single quoted wildcard behavior stays unchanged.
+   3. Metadata is allowed only before the first SQL row, each key at most once.
+      Its field type and object applicability are checked by the object profile.
+   4. At least one SQL row and one non-comment SQL token are required.
+   5. Strip H before the marker and the first | only. Join SQL rows with LF.
+      Non-SQL trivia and metadata do not insert characters or synthetic SQL lines.
+   6. No nested blocks; only an unprefixed terminator closes an object block.
+      A completed object block preserves active table/columns/duplicate mode.
+   7. Spans count physical lines and Unicode code points; map SQL tokens back
+      through each removed row prefix, never through trim or SQL reformatting.
+*)

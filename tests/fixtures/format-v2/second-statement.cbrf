@@ -1,0 +1,6 @@
+cbrf_stage1
+%CBRF 2.0
+view@second_statement
+|AS SELECT 1;
+|SELECT 2
+---

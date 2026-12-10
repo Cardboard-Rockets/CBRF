@@ -1727,10 +1727,12 @@ test("CBRF 2.0 creates four kinds on an isolated server and skips equivalent obj
     );
     const first = await planImportFile(input, adapter);
     assert.equal(first.status, "ready", JSON.stringify(first.diagnostics));
-    const result = await executeImport(
-      first,
-      await MySQLImportSession.connect(options),
+    const execution = await MySQLImportSession.connect(options);
+    assert.equal(
+      (await first.checkFreshness(execution.adapter)).status,
+      "current",
     );
+    const result = await executeImport(first, execution);
     assert.equal(result.status, "SUCCESS", JSON.stringify(result.diagnostics));
     assert.equal(result.createdObjects.length, 4);
     assert.deepEqual(result.createdTables, ["v2_created_table"]);

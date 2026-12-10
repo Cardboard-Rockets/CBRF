@@ -374,7 +374,10 @@ export class MySQLAdapter {
       databaseCollation: String(context?.databaseCollation ?? ""),
       characterSetClient: String(context?.characterSetClient ?? ""),
       collationConnection: String(context?.collationConnection ?? ""),
-      sqlMode: String(context?.sqlMode ?? ""),
+      // The import session adds safety modes for row DML after connection.
+      // Objects without explicit SQL_MODE use the original target context,
+      // identical to dry-run, not those executor-only overrides.
+      sqlMode: this.server.sqlMode,
       globalPrivileges: extract("global"),
       schemaPrivileges: extract("schema"),
     };

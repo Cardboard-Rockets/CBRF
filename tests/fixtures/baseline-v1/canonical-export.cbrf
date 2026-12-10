@@ -1,0 +1,22 @@
+`fixture_db`
+%CBRF 1.0
+
+@`fixture`
+|`id` BIGINT UNSIGNED
+|`payload` VARBINARY(8)
+|`note` VARCHAR(80)
+|`missing` INT
+|PRIMARY KEY (`id`)
+---
+
+|`fixture`|
+|`id`
+|`payload`
+|`note`
+|`missing`
+---
+!"18446744073709551615"
+!"AP8="
+!"строка\n\"\\"
+!NULL
+---

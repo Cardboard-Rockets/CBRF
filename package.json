@@ -26,6 +26,7 @@
     "build:workbench": "npm run build:vscode && node apps/workbench/build.mjs",
     "test:workbench": "npm run build:workbench && node apps/workbench/test.mjs",
     "check:mysql": "node scripts/check-mysql.mjs",
+    "benchmark:v2": "node scripts/benchmark-v2.mjs",
     "pretypecheck": "npm run build --workspace @cbrf-local/shared --workspace @cbrf-local/i18n"
   },
   "devDependencies": {

@@ -38,3 +38,41 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: npm run test:workbench
+
+  native:
+    name: Native Workbench windows (Ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run build:workbench
+      - name: Install pinned Oracle MySQL Workbench in the disposable runner
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/mysql-workbench.deb"
+          curl --retry 3 --fail --location --silent --show-error \
+            https://cdn.mysql.com/Downloads/MySQLGUITools/mysql-workbench-community_8.0.47-1ubuntu24.04_amd64.deb \
+            -o "$archive"
+          echo "55b6700e23177596bd6cce0da22aaec4f942a58d3ffe2176e94029e1ec0e5f3a  $archive" | sha256sum --check
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "$archive" xvfb xauth
+      - name: Open real Import and Export windows from the packaged module
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/workbench-home"
+          export HOME="$RUNNER_TEMP/workbench-home"
+          export GSETTINGS_BACKEND=memory
+          export NO_AT_BRIDGE=1
+          export CBRF_NATIVE_MODULE="$GITHUB_WORKSPACE/apps/workbench/dist/cbrf_grt.py"
+          export CBRF_NATIVE_RESULT="$RUNNER_TEMP/workbench-native-result.txt"
+          timeout 75s xvfb-run -a mysql-workbench --log-to-stderr \
+            --run-script "$GITHUB_WORKSPACE/apps/workbench/test_native.py" --quit-when-done
+          cat "$CBRF_NATIVE_RESULT"
+          grep -Fx "CBRF native Workbench smoke passed" "$CBRF_NATIVE_RESULT"

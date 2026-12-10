@@ -1,0 +1,57 @@
+name: CBRF VS Code extension host
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "apps/vscode/**"
+      - "packages/**"
+      - "scripts/check-vscode.mjs"
+      - "package*.json"
+      - ".github/workflows/vscode-host.yml"
+  pull_request:
+    paths:
+      - "apps/vscode/**"
+      - "packages/**"
+      - "scripts/check-vscode.mjs"
+      - "package*.json"
+      - ".github/workflows/vscode-host.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  installed-vsix:
+    name: Installed VSIX (Ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run package:vsix --workspace cbrf -- --out "$RUNNER_TEMP/cbrf-ci.vsix"
+      - name: Fetch and verify the supported VS Code version
+        env:
+          VSCODE_VERSION: "1.149.0"
+        run: |
+          set -euo pipefail
+          curl --retry 3 --fail --location --silent --show-error \
+            "https://update.code.visualstudio.com/$VSCODE_VERSION/linux-x64/stable" \
+            -o "$RUNNER_TEMP/vscode.tar.gz"
+          mkdir "$RUNNER_TEMP/vscode"
+          tar -xzf "$RUNNER_TEMP/vscode.tar.gz" -C "$RUNNER_TEMP/vscode" --strip-components=1
+          "$RUNNER_TEMP/vscode/bin/code" --version | grep -Fx "$VSCODE_VERSION"
+      - name: Install VSIX and run extension-host smoke tests
+        run: |
+          if ! command -v xvfb-run >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth
+          fi
+          xvfb-run -a node scripts/check-vscode.mjs \
+            "$RUNNER_TEMP/vscode/code" "$RUNNER_TEMP/cbrf-ci.vsix" \
+            "$RUNNER_TEMP/vscode/bin/code"

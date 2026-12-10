@@ -116,3 +116,76 @@ it("distinguishes interrupted work from an unknown COMMIT outcome on restart", a
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it("reports 2.0 validation without returning SQL body literals", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cbrf-run-v2-report-"));
+  try {
+    const file = join(dir, "validate.cbrf");
+    await writeFile(
+      file,
+      "fixture_db\n%CBRF 2.0\nview@v_report\n|AS SELECT 'private-body-token' AS value\n---\n",
+    );
+    const report = await runOperation({ operation: "validate", file });
+    expect(report.version).toBe("2.0");
+    expect(report.status).toBe("needs-server");
+    expect(formatOperationReport(report, "ru")).not.toContain(
+      "private-body-token",
+    );
+    expect(
+      formatOperationReport(
+        {
+          ...report,
+          plannedObjects: [
+            {
+              kind: "view",
+              name: "v_report",
+              status: "missing",
+              dependencies: ["table:t"],
+            },
+          ],
+          exportedObjects: [{ kind: "view", name: "v_report" }],
+          warnings: ["CBRF_V2_ROWS_COMMITTED_TRIGGERS_INCOMPLETE"],
+        },
+        "ru",
+      ),
+    ).toContain("view:v_report (будет создан) → table:t");
+    const text = formatOperationReport(
+      {
+        ...report,
+        exportedObjects: [{ kind: "view", name: "v_report" }],
+        warnings: ["CBRF_V2_ROWS_COMMITTED_TRIGGERS_INCOMPLETE"],
+      },
+      "en",
+    );
+    expect(text).toContain("Exported SQL objects: view:v_report");
+    expect(text).toContain("Rows were committed");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("rejects malformed or unexposed SQL object policy before opening a database", async () => {
+  const connection = {
+    database: "unused",
+    user: "private-name",
+    password: "private-password",
+    host: "no-connection.invalid",
+  };
+  for (const sqlObjectPolicy of [
+    { allowExistingTriggers: "true" },
+    { definer: "unsafe mode" },
+    { allowForeignDefiner: true },
+    null,
+  ]) {
+    const report = await runOperation({
+      operation: "dry-run",
+      file: "unused.cbrf",
+      connection,
+      sqlObjectPolicy,
+    });
+    expect(report.status).toBe("failed");
+    expect(report.diagnostics[0].code).toBe("CBRF_V2_POLICY_INVALID");
+    expect(report.transaction).toBe("not-started");
+    expect(formatOperationReport(report)).not.toContain("private-password");
+  }
+});

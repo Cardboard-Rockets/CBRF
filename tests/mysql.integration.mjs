@@ -1953,17 +1953,39 @@ test("CBRF 2.0 restores rows before creating ordered triggers and reports post-c
         "",
       ].join("\n"),
     );
-    const optIn = await planImportFile(normalDml, adapter, {
-      sqlObjectPolicy: { allowExistingTriggers: true },
-    });
-    assert.equal(optIn.status, "ready", JSON.stringify(optIn.diagnostics));
-    const withTriggers = await executeImport(
-      optIn,
-      await MySQLImportSession.connect(options),
+    const request = {
+      file: normalDml,
+      connection: options,
+      databaseFromFile: true,
+    };
+    const noConsent = await runOperation({ ...request, operation: "dry-run" });
+    assert.equal(noConsent.status, "failed");
+    assert.ok(
+      noConsent.diagnostics.some(
+        ({ code }) => code === "CBRF_V2_EXISTING_TRIGGERS",
+      ),
     );
+    const sqlObjectPolicy = { allowExistingTriggers: true };
+    const optIn = await runOperation({
+      ...request,
+      operation: "dry-run",
+      sqlObjectPolicy,
+    });
+    assert.equal(optIn.status, "success", JSON.stringify(optIn.diagnostics));
+    assert.equal(optIn.version, "2.0");
+    assert.equal(optIn.database, database);
+    const withTriggers = await runOperation({
+      ...request,
+      operation: "import",
+      sqlObjectPolicy,
+      confirmed: true,
+      expectedSourceSha256: createHash("sha256")
+        .update(await readFile(normalDml))
+        .digest("hex"),
+    });
     assert.equal(
       withTriggers.status,
-      "SUCCESS",
+      "success",
       JSON.stringify(withTriggers.diagnostics),
     );
     assert.ok(withTriggers.warnings.includes("CBRF_V2_EXISTING_TRIGGERS"));

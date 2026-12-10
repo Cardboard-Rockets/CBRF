@@ -54,6 +54,14 @@ const diagnosticMessages: Readonly<
     ru: "Экспортированы только объекты, видимые выбранному аккаунту.",
     en: "Only objects visible to the selected account were exported.",
   },
+  CBRF_V2_POLICY_INVALID: {
+    ru: "Недопустимые настройки импорта SQL-объектов.",
+    en: "Invalid SQL object import settings.",
+  },
+  CBRF_V2_ROWS_COMMITTED_TRIGGERS_INCOMPLETE: {
+    ru: "Строки сохранены, но не все триггеры установлены. Проверьте базу перед повтором.",
+    en: "Rows were committed, but not all triggers were installed. Check the target before retrying.",
+  },
   CBRF_V2_TARGET_MISMATCH: {
     ru: "База из файла CBRF 2.0 не совпадает с целевой.",
     en: "The CBRF 2.0 file does not name the target database.",

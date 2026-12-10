@@ -19,11 +19,41 @@ import type {
   OperationKind,
 } from "./operation-journal.js";
 import { readCbrfDatabase } from "./parser.js";
-import { planImportFile } from "./planner.js";
+import { planImportFile, type PlannerOptions } from "./planner.js";
 import { dryRunMySQLFile, validateFile } from "./preview.js";
 
 const origin = pointSpan({ line: 1, column: 1, byteOffset: 0 });
 const fail = (code: string) => new CbrfError(code, origin, "semantic");
+
+export interface UserSqlObjectPolicy {
+  definer?: "preserve" | "current-user";
+  allowExistingTriggers?: boolean;
+}
+
+/** Only explicitly exposed import options cross the tools boundary. */
+function policyFromRequest(input: UserSqlObjectPolicy | undefined) {
+  if (input === undefined) return undefined;
+  if (
+    !input ||
+    typeof input !== "object" ||
+    Array.isArray(input) ||
+    Object.keys(input).some(
+      (key) => key !== "definer" && key !== "allowExistingTriggers",
+    ) ||
+    (input.definer !== undefined &&
+      input.definer !== "preserve" &&
+      input.definer !== "current-user") ||
+    (input.allowExistingTriggers !== undefined &&
+      typeof input.allowExistingTriggers !== "boolean")
+  )
+    throw fail("CBRF_V2_POLICY_INVALID");
+  return {
+    ...(input.definer === undefined ? {} : { definer: input.definer }),
+    ...(input.allowExistingTriggers === undefined
+      ? {}
+      : { allowExistingTriggers: input.allowExistingTriggers }),
+  };
+}
 
 export type OperationRequest =
   | { operation: "validate"; file: string }
@@ -32,12 +62,14 @@ export type OperationRequest =
       file: string;
       connection: MySQLOptions;
       databaseFromFile?: true;
+      sqlObjectPolicy?: UserSqlObjectPolicy;
     }
   | {
       operation: "import";
       file: string;
       connection: MySQLOptions;
       databaseFromFile?: true;
+      sqlObjectPolicy?: UserSqlObjectPolicy;
       confirmed?: boolean;
       expectedSourceSha256?: string;
     }
@@ -178,8 +210,15 @@ export async function runOperation(
       throw fail("OPERATION_JOURNAL_ERROR");
     }
   };
-  const plannerOptions = signal ? { signal } : {};
   try {
+    const policy =
+      request.operation === "dry-run" || request.operation === "import"
+        ? policyFromRequest(request.sqlObjectPolicy)
+        : undefined;
+    const plannerOptions: PlannerOptions = {
+      ...(signal ? { signal } : {}),
+      ...(policy === undefined ? {} : { sqlObjectPolicy: policy }),
+    };
     await save("running");
     journalStarted = !!journal;
     if (signal?.aborted) throw fail("CANCELLED");
@@ -209,6 +248,7 @@ export async function runOperation(
                 ? "needs-server"
                 : "failed";
         report.database = result.database ? clean(result.database) : null;
+        if (result.version) report.version = result.version;
         report.diagnostics = [...result.diagnostics];
         report.warnings = result.serverRequired.map((item) => item.check);
         report.counts.validated = result.recordsChecked;
@@ -263,12 +303,21 @@ export async function runOperation(
               : {}),
           });
           try {
+            if (plan.version) {
+              report.version = plan.version;
+              report.plannedObjects =
+                plan.objects?.map(({ definition, status, dependencies }) => ({
+                  kind: definition.kind,
+                  name: definition.name,
+                  status,
+                  dependencies: [...dependencies],
+                })) ?? [];
+            }
             if (plan.status !== "ready") {
               report.diagnostics = [...plan.diagnostics];
               report.warnings = [...plan.warnings];
               break;
             }
-            if (plan.version === "2.0") report.version = "2.0";
             await save("write-pending");
             handedOff = true;
             const result = await executeImport(plan, session, {
@@ -459,6 +508,29 @@ export function formatOperationReport(
         };
   const list = (items: readonly string[]) =>
     items.length ? items.map(clean).join(", ") : "—";
+  const statusText = (status: string) => {
+    if (locale !== "ru") return clean(status);
+    switch (status) {
+      case "missing":
+        return "будет создан";
+      case "equivalent":
+        return "уже существует";
+      case "incompatible":
+        return "несовместим";
+      case "unresolved":
+        return "не подтверждён";
+      default:
+        return clean(status);
+    }
+  };
+  const renderedWarnings =
+    report.version === "2.0"
+      ? report.warnings.map((code) =>
+          code.startsWith("CBRF_V2_") || code === "EXPORT_VISIBLE_OBJECTS_ONLY"
+            ? `${clean(code)}: ${formatDiagnostic(code, locale)}`
+            : clean(code),
+        )
+      : report.warnings;
   const values = (count: Omit<OperationTableStats, "name" | "checked">) =>
     [
       count.planned,
@@ -483,6 +555,29 @@ export function formatOperationReport(
       `${labels.created}: ${list(report.createdTables)}`,
       `${labels.remaining}: ${list(report.remainingTables)}`,
       `${labels.unknown}: ${list(report.uncertainCreatedTables)}`,
+      ...(report.plannedObjects?.length
+        ? [
+            locale === "ru"
+              ? "Предпросмотр SQL-объектов:"
+              : "SQL object preview:",
+            ...report.plannedObjects.map(
+              ({ kind, name, status, dependencies }) =>
+                `  ${clean(kind)}:${clean(name)} (${statusText(status)})${dependencies.length ? " → " + list(dependencies) : ""}`,
+            ),
+          ]
+        : []),
+      ...(report.exportedObjects
+        ? [
+            (locale === "ru"
+              ? "Экспортированные SQL-объекты: "
+              : "Exported SQL objects: ") +
+              list(
+                report.exportedObjects.map(
+                  ({ kind, name }) => kind + ":" + name,
+                ),
+              ),
+          ]
+        : []),
       ...(report.createdObjects
         ? [
             (locale === "ru"
@@ -514,7 +609,7 @@ export function formatOperationReport(
         (table) =>
           `  ${clean(table.name)} (${table.checked ? labels.yes : labels.no}): ${values(table)}`,
       ),
-      `${labels.warnings}: ${list(report.warnings)}`,
+      `${labels.warnings}: ${list(renderedWarnings)}`,
       `${labels.errors}:`,
       ...(report.diagnostics.length
         ? report.diagnostics.map(

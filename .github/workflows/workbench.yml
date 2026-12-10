@@ -2,6 +2,13 @@ name: CBRF Workbench bridge
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "apps/workbench/**"
+      - "apps/vscode/build.mjs"
+      - "packages/**"
+      - "package*.json"
+      - ".github/workflows/workbench.yml"
   pull_request:
     paths:
       - "apps/workbench/**"

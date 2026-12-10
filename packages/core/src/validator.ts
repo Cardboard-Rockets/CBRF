@@ -15,6 +15,7 @@ export interface ServerRequired {
 }
 export interface ValidationResult {
   database?: string;
+  version?: "2.0";
   status: "valid" | "invalid" | "server-required";
   diagnostics: Diagnostic[];
   serverRequired: ServerRequired[];
@@ -333,6 +334,7 @@ export async function validateDocument(
     return {
       ...(await validateParsedDocument(document, options.signal)),
       database: document.database,
+      ...(document.version === "2.0" ? { version: "2.0" as const } : {}),
     };
   } catch (error) {
     if (error instanceof CbrfError && error.diagnostic.code !== "CANCELLED")

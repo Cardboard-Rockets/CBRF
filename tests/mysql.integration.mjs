@@ -1732,8 +1732,24 @@ test("CBRF 2.0 creates four kinds on an isolated server and skips equivalent obj
       (await first.checkFreshness(execution.adapter)).status,
       "current",
     );
+    const failureEvidence = [];
+    for (const phase of ["createTable", "createSqlObject"]) {
+      const action = execution[phase].bind(execution);
+      execution[phase] = async (input) => {
+        try {
+          return await action(input);
+        } catch (error) {
+          failureEvidence.push([phase, input.ref?.kind, error.serverCode]);
+          throw error;
+        }
+      };
+    }
     const result = await executeImport(first, execution);
-    assert.equal(result.status, "SUCCESS", JSON.stringify(result.diagnostics));
+    assert.equal(
+      result.status,
+      "SUCCESS",
+      JSON.stringify({ diagnostics: result.diagnostics, failureEvidence }),
+    );
     assert.equal(result.createdObjects.length, 4);
     assert.deepEqual(result.createdTables, ["v2_created_table"]);
     assert.equal(result.transaction, "not-started");

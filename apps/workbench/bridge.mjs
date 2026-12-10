@@ -138,9 +138,92 @@ function exportDetail(report) {
     .join("");
 }
 
+const objectKinds = new Set(["view", "trigger", "procedure", "function"]);
+const invalid = () => new Error("INVALID_REQUEST");
+const record = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+function objectRef(value) {
+  if (
+    !record(value) ||
+    Object.keys(value).length !== 2 ||
+    !objectKinds.has(value.kind)
+  )
+    throw invalid();
+  const name = string(value.name, 64);
+  if (/[\r\n]/u.test(name)) throw invalid();
+  return { kind: value.kind, name };
+}
+
+function importPolicy(value) {
+  if (value === undefined) return undefined;
+  if (
+    !record(value) ||
+    Object.keys(value).some(
+      (key) => !["definer", "allowExistingTriggers"].includes(key),
+    ) ||
+    (value.definer !== undefined &&
+      !["preserve", "current-user"].includes(value.definer)) ||
+    (value.allowExistingTriggers !== undefined &&
+      typeof value.allowExistingTriggers !== "boolean")
+  )
+    throw invalid();
+  return {
+    ...(value.definer === undefined ? {} : { definer: value.definer }),
+    ...(value.allowExistingTriggers === undefined
+      ? {}
+      : { allowExistingTriggers: value.allowExistingTriggers }),
+  };
+}
+
+function exportOptions(input) {
+  const { mode, version, tables, objects, dependencyPolicy, overwrite } = input;
+  if (
+    !["both", "structure", "data"].includes(mode) ||
+    (version !== undefined && !["1.0", "2.0"].includes(version)) ||
+    (overwrite !== undefined && typeof overwrite !== "boolean") ||
+    (dependencyPolicy !== undefined &&
+      !["include", "exclude"].includes(dependencyPolicy)) ||
+    (tables !== undefined &&
+      (!Array.isArray(tables) ||
+        tables.length > 1 ||
+        (!tables.length &&
+          (version !== "2.0" ||
+            !Array.isArray(objects) ||
+            !objects.length)))) ||
+    (objects !== undefined &&
+      (version !== "2.0" ||
+        mode === "data" ||
+        !Array.isArray(objects) ||
+        objects.length > 250))
+  )
+    throw invalid();
+  const refs = objects?.map(objectRef);
+  if (
+    refs &&
+    new Set(refs.map((ref) => JSON.stringify(ref))).size !== refs.length
+  )
+    throw invalid();
+  return {
+    mode,
+    ...(version === undefined ? {} : { version }),
+    overwrite: overwrite === true,
+    ...(tables === undefined
+      ? {}
+      : { tables: tables.map((name) => string(name, 64)) }),
+    ...(refs === undefined ? {} : { objects: refs }),
+    ...(dependencyPolicy !== undefined
+      ? { dependencyPolicy }
+      : tables && version !== "2.0"
+        ? { dependencyPolicy: "include" }
+        : {}),
+  };
+}
+
 async function handle(input) {
   if (Number(versions.node.split(".")[0]) < 24)
     return { error: "Node.js 24+ is required." };
+  if (!record(input)) throw invalid();
   if (input.locale === "ru") locale = "ru";
   if (input.operation === "ping") return { protocol: 1 };
   const operation = input.operation;
@@ -154,68 +237,74 @@ async function handle(input) {
       await adapter.close();
     }
   }
-  if (operation === "tables") {
+  if (operation === "tables" || operation === "objects") {
     const source = await MySQLExportSession.connect(
       await connection(input.connection, input.connection.database),
     );
     try {
-      return { tables: await source.listTables() };
+      if (operation === "tables") return { tables: await source.listTables() };
+      const objects = await source.listSqlObjects();
+      if (objects.length > 500)
+        return {
+          error:
+            locale === "ru"
+              ? "Слишком много объектов для списка. Выбери экспорт всей видимой схемы."
+              : "Too many objects to show in the picker. Export the entire visible schema instead.",
+        };
+      return { objects: objects.map(objectRef) };
     } finally {
       await source.close();
     }
   }
   if (!["validate", "dry-run", "import", "export"].includes(operation))
-    throw new Error("INVALID_REQUEST");
+    throw invalid();
   const file = string(input.file, 4096);
-  if (!isAbsolute(file) || !extension.test(file))
-    throw new Error("INVALID_REQUEST");
-  const config =
-    operation === "validate"
-      ? undefined
-      : await connection(
-          input.connection,
-          operation === "export"
-            ? input.connection.database
-            : "information_schema",
-        );
+  if (!isAbsolute(file) || !extension.test(file)) throw invalid();
   const options = {};
   if (input.journal !== undefined) {
     const path = string(input.journal, 4096);
-    if (!isAbsolute(path)) throw new Error("INVALID_REQUEST");
+    if (!isAbsolute(path)) throw invalid();
     options.journal = new FileOperationJournal(path);
   }
   const op = { operation, file };
-  if (config) op.connection = config;
-  if (operation === "dry-run" || operation === "import")
+  if (operation === "export") op.export = exportOptions(input);
+  if (operation === "dry-run" || operation === "import") {
     op.databaseFromFile = true;
-  let source;
-  if (operation === "dry-run" && input.preparing === true)
-    source = await digest(file);
+    const policy = importPolicy(input.sqlObjectPolicy);
+    if (policy !== undefined) op.sqlObjectPolicy = policy;
+  } else if (input.sqlObjectPolicy !== undefined) throw invalid();
   if (operation === "import") {
     if (
       input.confirmed !== true ||
-      !/^[0-9a-f]{64}$/.test(input.sha ?? "") ||
+      typeof input.sha !== "string" ||
+      !/^[0-9a-f]{64}$/.test(input.sha) ||
       !options.journal
     )
       throw new Error("IMPORT_NOT_CONFIRMED");
     Object.assign(op, { confirmed: true, expectedSourceSha256: input.sha });
   }
-  if (operation === "export") {
-    if (!["both", "structure", "data"].includes(input.mode))
-      throw new Error("INVALID_REQUEST");
-    const tables = input.tables;
-    if (tables !== undefined && (!Array.isArray(tables) || tables.length !== 1))
-      throw new Error("INVALID_REQUEST");
-    op.export = {
-      mode: input.mode,
-      overwrite: input.overwrite === true,
-      ...(tables
-        ? {
-            tables: tables.map((name) => string(name, 64)),
-            dependencyPolicy: "include",
-          }
-        : {}),
-    };
+  if (operation !== "validate")
+    op.connection = await connection(
+      input.connection,
+      operation === "export" ? input.connection.database : "information_schema",
+    );
+  const source =
+    operation === "dry-run" && input.preparing === true
+      ? await digest(file)
+      : undefined;
+  // The core treats an explicit object list as a selected export. Preserve the
+  // Workbench "All visible tables" choice alongside a separate object filter.
+  if (
+    operation === "export" &&
+    op.export.objects !== undefined &&
+    op.export.tables === undefined
+  ) {
+    const source = await MySQLExportSession.connect(op.connection);
+    try {
+      op.export.tables = await source.listTables();
+    } finally {
+      await source.close();
+    }
   }
   const report = await runOperation(op, options);
   if (source && report.status === "success" && (await digest(file)) !== source)
@@ -223,7 +312,11 @@ async function handle(input) {
   return {
     status: report.status,
     database: report.database,
+    version: report.version,
     planned: report.counts.planned,
+    ...(report.status === "needs-dependency-choice"
+      ? { missingDependencies: report.missingDependencies }
+      : {}),
     ...(report.status === "success" && source ? { sha: source } : {}),
     text: (formatOperationReport(report, locale) + exportDetail(report)).slice(
       0,

@@ -2,10 +2,25 @@
   "name": "CBRF",
   "scopeName": "source.cbrf",
   "patterns": [
-    { "match": "^\\s*#.*$", "name": "comment.line.number-sign.cbrf" },
-    { "match": "^\\s*%CBRF\\b.*$", "name": "keyword.control.version.cbrf" },
-    { "match": "^\\s*---\\s*$", "name": "punctuation.separator.cbrf" },
-    { "match": "^\\s*(@|\\||!)", "name": "keyword.control.block.cbrf" },
+    {
+      "match": "^\\s*#.*$",
+      "name": "comment.line.number-sign.cbrf"
+    },
+    {
+      "match": "^\\s*%CBRF\\b.*$",
+      "name": "keyword.control.version.cbrf"
+    },
+    {
+      "include": "#sql-object"
+    },
+    {
+      "match": "^\\s*---\\s*$",
+      "name": "punctuation.separator.cbrf"
+    },
+    {
+      "match": "^\\s*(@|\\||!)",
+      "name": "keyword.control.block.cbrf"
+    },
     {
       "begin": "\"",
       "end": "\"",
@@ -21,15 +36,28 @@
       "begin": "'",
       "end": "'",
       "name": "string.quoted.single.cbrf",
-      "patterns": [{ "match": "''", "name": "constant.character.escape.cbrf" }]
+      "patterns": [
+        {
+          "match": "''",
+          "name": "constant.character.escape.cbrf"
+        }
+      ]
     },
     {
       "begin": "`",
       "end": "`",
       "name": "entity.name.identifier.cbrf",
-      "patterns": [{ "match": "``", "name": "constant.character.escape.cbrf" }]
+      "patterns": [
+        {
+          "match": "``",
+          "name": "constant.character.escape.cbrf"
+        }
+      ]
     },
-    { "match": "\\b(?:NULL|DEFAULT)\\b", "name": "constant.language.cbrf" },
+    {
+      "match": "\\b(?:NULL|DEFAULT)\\b",
+      "name": "constant.language.cbrf"
+    },
     {
       "match": "(?i)\\b(?:INT|BIGINT|DECIMAL|VARCHAR|TEXT|BINARY|VARBINARY|DATE|TIME|DATETIME|TIMESTAMP|BIT|JSON|ENUM|SET|BLOB|BOOLEAN|DOUBLE)\\b",
       "name": "storage.type.cbrf"
@@ -38,5 +66,56 @@
       "match": "(?i)\\b(?:PRIMARY|FOREIGN|KEY|UNIQUE|CHECK|REFERENCES|INDEX|ON|UPDATE|DELETE|CASCADE|RESTRICT|ENGINE|COLLATE|AUTO_INCREMENT|GENERATED|STORED|VIRTUAL|COMMENT)\\b",
       "name": "keyword.other.schema.cbrf"
     }
-  ]
+  ],
+  "repository": {
+    "sql-object": {
+      "name": "meta.sql-object.cbrf",
+      "begin": "^(view|trigger|procedure|function)(@)(.+)$",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.declaration.sql-object.cbrf"
+        },
+        "2": {
+          "name": "punctuation.separator.cbrf"
+        },
+        "3": {
+          "name": "entity.name.function.sql-object.cbrf"
+        }
+      },
+      "end": "^(---)\\s*$",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.separator.cbrf"
+        }
+      },
+      "patterns": [
+        {
+          "match": "^(\\|%)(DEFINER_USER|DEFINER_HOST|SQL_MODE|CHARACTER_SET_CLIENT|COLLATION_CONNECTION|DATABASE_COLLATION|ALGORITHM|SQL_SECURITY|ACTION_ORDER)\\b",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.metadata.cbrf"
+            },
+            "2": {
+              "name": "support.constant.sql-object.metadata.cbrf"
+            }
+          }
+        },
+        {
+          "begin": "^\\|(?!%)",
+          "end": "$",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.sql.cbrf"
+            }
+          },
+          "contentName": "source.sql.embedded.cbrf",
+          "patterns": [
+            {
+              "include": "source.sql"
+            }
+          ]
+        }
+      ]
+    }
+  }
 }

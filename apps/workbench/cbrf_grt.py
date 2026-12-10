@@ -21,6 +21,9 @@ ModuleInfo = DefineModule(name="CbrfWorkbench", author="Cardboard Rockets",
 _ENGINE = """__CBRF_ENGINE_PAYLOAD__"""
 _ENGINE_HASH = "__CBRF_ENGINE_SHA256__"
 _MODES = ["both", "structure", "data"]
+_FORMATS = ["1.0", "2.0"]
+_OBJECT_KINDS = ("view", "trigger", "procedure", "function")
+_MAX_SELECTED_OBJECTS = 250
 _WINDOWS = set()
 
 
@@ -57,9 +60,12 @@ def _run_bridge(request):
             script = os.path.join(directory, "engine.cjs")
             with open(script, "wb") as target:
                 target.write(bundle)
+            payload = json.dumps(request, ensure_ascii=True).encode("utf-8")
+            if len(payload) > 65536:
+                return {"error": "The request is too large. Select fewer objects."}
             result = subprocess.run(
                 [node, script], cwd=directory, env=env, shell=False,
-                input=json.dumps(request, ensure_ascii=True).encode("utf-8"),
+                input=payload,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if result.returncode == 0:
@@ -77,6 +83,8 @@ class CbrfWindow:
         self.export = export
         self.table_names = []
         self.table_scope = None
+        self.object_refs = []
+        self.object_scope = None
         self.form = mforms.Form(None, mforms.FormResizable)
         self.form.set_title("CBRF Export" if export else "CBRF Import")
         self.form.set_size(760, 650)
@@ -124,6 +132,11 @@ class CbrfWindow:
         self.ca_label = mforms.newLabel("")
         self.root.add(self.ca_label, False, True)
         if export:
+            self.version = mforms.newSelector()
+            self.version.add_items(["CBRF 1.0 (tables)", "CBRF 2.0 (tables and SQL objects)"])
+            self.version.set_selected(0)
+            self.row("File format").add(self.version, True, True)
+            self.controls.append(self.version)
             self.mode = mforms.newSelector()
             self.mode.add_items(["Structure and data", "Structure only", "Data only"])
             self.mode.set_selected(0)
@@ -136,10 +149,34 @@ class CbrfWindow:
             row.add(self.tables, True, True)
             self.controls.append(self.tables)
             self.button(row, "List tables...", self.choose_tables, False)
+            self.objects = mforms.newSelector()
+            self.objects.add_items(["Automatic (all objects with all tables)",
+                                    "Tables only (no SQL objects)",
+                                    "Selected objects and tables",
+                                    "Selected objects only"])
+            self.objects.set_selected(0)
+            self.objects_row = self.row("SQL objects")
+            self.objects_row.add(self.objects, True, True)
+            self.controls.append(self.objects)
+            self.button(self.objects_row, "Choose objects...", self.choose_objects, False)
+            self.version.add_changed_callback(self._show_object_controls)
+            self.mode.add_changed_callback(self._show_object_controls)
+            self._show_object_controls()
         else:
             self.file = self.entry("CBRF file", "")
             self.file.set_read_only(True)
             self.button(self.entry_row, "Open...", self.choose_file, False)
+            self.definer = mforms.newSelector()
+            self.definer.add_items(["Preserve the file definer (default)",
+                                    "Use the connected account instead"])
+            self.definer.set_selected(0)
+            self.row("2.0 definer").add(self.definer, True, True)
+            self.controls.append(self.definer)
+            self.allow_triggers = mforms.newCheckBox()
+            self.allow_triggers.set_text("Allow existing triggers to run on imported rows (2.0)")
+            self.allow_triggers.set_active(False)
+            self.root.add(self.allow_triggers, False, True)
+            self.controls.append(self.allow_triggers)
         actions = mforms.newBox(True)
         actions.set_spacing(6)
         self.root.add(actions, False, True)
@@ -215,6 +252,72 @@ class CbrfWindow:
             scope = self._scope(config)
             self._start({"operation": "tables", "locale": self.locale,
                          "connection": config}, partial(self._show_tables, scope))
+
+    def _show_object_controls(self):
+        self.objects_row.show(self.version.get_selected_index() == 1 and
+                              self.mode.get_selected_index() != 2)
+
+    def choose_objects(self):
+        if self.version.get_selected_index() != 1 or self.mode.get_selected_index() == 2:
+            return
+        config = self.connection(True)
+        if config is not None:
+            self._start({"operation": "objects", "locale": self.locale,
+                         "connection": config}, partial(self._show_objects, self._scope(config)))
+
+    def _show_objects(self, scope, result):
+        if "error" in result:
+            self._render(result)
+            return
+        entries = result.get("objects", [])
+        if not entries:
+            self.status.set_text("No SQL objects are visible to this account.")
+            return
+        form = mforms.Form(self.form, mforms.FormDialogFrame)
+        form.set_title("Choose SQL objects")
+        form.set_size(540, 450)
+        box = mforms.newBox(False)
+        box.set_padding(12)
+        box.set_spacing(8)
+        box.add(mforms.newLabel("Choose views, triggers, procedures or functions."), False, True)
+        scroll = mforms.newScrollPanel(mforms.ScrollPanelNoFlags)
+        list_box = mforms.newBox(False)
+        list_box.set_spacing(4)
+        checks = []
+        for ref in entries:
+            if (not isinstance(ref, dict) or ref.get("kind") not in _OBJECT_KINDS
+                    or not isinstance(ref.get("name"), str)):
+                self.status.set_text("The engine returned an invalid object list.")
+                return
+            check = mforms.newCheckBox()
+            check.set_text("{}  {}".format(ref["kind"], json.dumps(ref["name"], ensure_ascii=False)))
+            check.set_active(self.object_scope == scope and ref in self.object_refs)
+            list_box.add(check, False, True)
+            checks.append(check)
+        scroll.add(list_box)
+        box.add(scroll, True, True)
+        row = mforms.newBox(True)
+        row.set_spacing(6)
+        accept, cancel = mforms.newButton(), mforms.newButton()
+        accept.set_text("Choose")
+        cancel.set_text("Cancel")
+        row.add(accept, False, True)
+        row.add(cancel, False, True)
+        box.add(row, False, True)
+        form.set_content(box)
+        form.center()
+        if form.run_modal(accept, cancel):
+            refs = [ref for ref, check in zip(entries, checks) if check.get_active()]
+            if len(refs) > _MAX_SELECTED_OBJECTS:
+                self.status.set_text("Choose at most 250 objects or export the whole visible schema.")
+                return
+            self.object_refs = refs
+            self.object_scope = scope
+            if not refs:
+                self.objects.set_selected(1)
+            elif self.objects.get_selected_index() != 3:
+                self.objects.set_selected(2)
+            self.status.set_text("{} SQL objects selected.".format(len(refs)))
 
     @staticmethod
     def _scope(config):
@@ -329,12 +432,25 @@ class CbrfWindow:
             request["connection"] = config
         if operation == "export":
             selection = self.tables.get_selected_index()
-            if selection > 0:
-                if self.table_scope != self._scope(config) or selection > len(self.table_names):
+            mode = _MODES[self.mode.get_selected_index()]
+            version = _FORMATS[self.version.get_selected_index()]
+            request.update(mode=mode, version=version)
+            scope = self._scope(config)
+            objects = self.objects.get_selected_index() if version == "2.0" and mode != "data" else 0
+            if objects == 1:
+                request["objects"] = []
+            elif objects in (2, 3):
+                if self.object_scope != scope or not self.object_refs:
+                    self.status.set_text("Choose SQL objects for the current connection and database.")
+                    return
+                request["objects"] = [dict(ref) for ref in self.object_refs]
+                if objects == 3:
+                    request["tables"] = []
+            if selection > 0 and objects != 3:
+                if self.table_scope != scope or selection > len(self.table_names):
                     self.status.set_text("The connection changed. List tables again or choose all tables.")
                     return
                 request["tables"] = [self.table_names[selection - 1]]
-            request["mode"] = _MODES[self.mode.get_selected_index()]
             path = self._file_picker(True)
             if path is None:
                 return
@@ -344,6 +460,11 @@ class CbrfWindow:
                     return
                 request["overwrite"] = True
         else:
+            if operation != "validate":
+                request["sqlObjectPolicy"] = {
+                    "definer": "current-user" if self.definer.get_selected_index() == 1 else "preserve",
+                    "allowExistingTriggers": self.allow_triggers.get_active(),
+                }
             path = self.file.get_string_value()
             if not path.lower().endswith(".cbrf") or not os.path.isfile(path):
                 self.status.set_text("Choose an existing .cbrf file.")
@@ -352,8 +473,30 @@ class CbrfWindow:
         if operation == "import":
             self._start(dict(request, operation="dry-run", preparing=True),
                         partial(self._confirm_import, request))
+        elif operation == "export":
+            self._start(request, partial(self._confirm_dependencies, request))
         else:
             self._start(request, self._render)
+
+    def _confirm_dependencies(self, request, result):
+        self._render(result)
+        if result.get("status") != "needs-dependency-choice":
+            return
+        names = result.get("missingDependencies", [])
+        if not names or request.get("dependencyPolicy"):
+            return
+        visible = "\n".join(json.dumps(name, ensure_ascii=False) for name in names[:25])
+        if len(names) > 25:
+            visible += "\n… {} more. See the report for the full list.".format(len(names) - 25)
+        choice = mforms.Utilities.show_warning(
+            "Dependencies are not selected",
+            "The selected SQL objects or tables need these dependencies:\n\n" + visible +
+            "\n\nInclude the required dependencies, or export without them if they already exist at the destination.",
+            "Include", "Cancel", "Exclude")
+        if choice == mforms.ResultOk:
+            self._start(dict(request, dependencyPolicy="include"), self._render)
+        elif choice == mforms.ResultOther:
+            self._start(dict(request, dependencyPolicy="exclude"), self._render)
 
     def _start(self, request, finish):
         self._set_busy(True)
@@ -379,6 +522,15 @@ class CbrfWindow:
         detail = "{} planned records into {}:{}/{} as {}.\n\n".format(
             preview["planned"], config["host"], config["port"], preview["database"], config["user"])
         detail += "Tables created during import can remain if row changes roll back."
+        if preview.get("version") == "2.0":
+            detail += ("\n\nImport SQL objects only from a trusted source. Check the planned objects "
+                       "and dependencies in the report. SQL objects and committed rows may remain "
+                       "if a later step fails.")
+            policy = request.get("sqlObjectPolicy", {})
+            if policy.get("definer") == "current-user":
+                detail += "\nThe connected account will replace the file definer."
+            if policy.get("allowExistingTriggers"):
+                detail += "\nExisting triggers are allowed to run on imported rows."
         if mforms.Utilities.show_warning("Confirm CBRF import", detail, "Import", "Cancel", "") == mforms.ResultOk:
             self._start(dict(request, confirmed=True, sha=preview["sha"]), self._render)
 

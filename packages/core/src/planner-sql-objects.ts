@@ -35,6 +35,8 @@ export interface PlannedSqlObject {
   status: "missing" | "equivalent" | "incompatible" | "unresolved";
   dependencies: string[];
   definer: "preserve" | "current-user";
+  effectiveDefiner?: string;
+  sqlSecurity?: "DEFINER" | "INVOKER";
 }
 
 export interface SqlPlanData {
@@ -240,6 +242,16 @@ export async function planSqlObjects(
       problem("CBRF_V2_OBJECT_CONTEXT_UNAVAILABLE", item, true);
       continue;
     }
+    out.effectiveDefiner =
+      out.definer === "preserve" && get("DEFINER_USER") !== undefined
+        ? String(get("DEFINER_USER")) + "@" + String(get("DEFINER_HOST"))
+        : context.account;
+    out.sqlSecurity =
+      item.kind === "view"
+        ? get("SQL_SECURITY") === "INVOKER"
+          ? "INVOKER"
+          : "DEFINER"
+        : (candidate.routineSecurity ?? "DEFINER");
     const clientCharset = String(
       get("CHARACTER_SET_CLIENT") ?? context.characterSetClient,
     );

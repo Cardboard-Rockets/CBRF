@@ -14,6 +14,7 @@ import {
 } from "./planner.js";
 import { validateDocument, type ValidationResult } from "./validator.js";
 import { MySQLAdapter, type MySQLOptions } from "./mysql.js";
+import type { PlannedSqlObject } from "./planner-sql-objects.js";
 
 const origin = pointSpan({ line: 1, column: 1, byteOffset: 0 });
 const diagnostic = (code: string) =>
@@ -72,14 +73,33 @@ export interface DryRunTable {
   modes: Record<Selection["mode"], number>;
 }
 
+interface SqlObjectPreview {
+  kind: string;
+  name: string;
+  status: string;
+  dependencies: string[];
+  definer?: string;
+  security?: "DEFINER" | "INVOKER";
+}
+
+export function previewSqlObjects(
+  objects: readonly PlannedSqlObject[] = [],
+): SqlObjectPreview[] {
+  return objects.map(
+    ({ definition, status, dependencies, effectiveDefiner, sqlSecurity }) => ({
+      kind: definition.kind,
+      name: definition.name,
+      status,
+      dependencies: [...dependencies],
+      ...(effectiveDefiner === undefined ? {} : { definer: effectiveDefiner }),
+      ...(sqlSecurity === undefined ? {} : { security: sqlSecurity }),
+    }),
+  );
+}
+
 export interface DryRunResult {
   version?: "2.0";
-  objects?: readonly {
-    kind: string;
-    name: string;
-    status: string;
-    dependencies: string[];
-  }[];
+  objects?: readonly SqlObjectPreview[];
   sqlPhases?: ImportPlan["sqlPhases"];
 
   operation: "dry-run";
@@ -129,13 +149,7 @@ export async function dryRunFile(
       ...(plan.version
         ? {
             version: plan.version,
-            objects:
-              plan.objects?.map(({ definition, status, dependencies }) => ({
-                kind: definition.kind,
-                name: definition.name,
-                status,
-                dependencies: [...dependencies],
-              })) ?? [],
+            objects: previewSqlObjects(plan.objects),
             ...(plan.sqlPhases ? { sqlPhases: plan.sqlPhases } : {}),
           }
         : {}),

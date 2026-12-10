@@ -34,6 +34,7 @@ jobs:
           node-version-file: .node-version
           package-manager-cache: false
       - run: npm ci
+      - run: npm run build:vscode
       - run: npm run package:vsix --workspace cbrf -- --out "$RUNNER_TEMP/cbrf-ci.vsix"
       - name: Fetch and verify the supported VS Code version
         env:

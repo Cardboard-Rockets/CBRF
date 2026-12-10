@@ -305,6 +305,7 @@ export interface ServerCreate {
   definerHost: string;
   algorithm?: "UNDEFINED" | "MERGE" | "TEMPTABLE";
   security?: "DEFINER" | "INVOKER";
+  routineSecurity?: "DEFINER" | "INVOKER";
 }
 
 function serverNamePart(text: string): string | undefined {
@@ -467,7 +468,19 @@ export function extractServerCreate(
     if (!seen.has(key)) dependencies.push(ref);
     seen.add(key);
   }
-  if (!view)
+  if (!view) {
+    const securityClauses =
+      routine?.routineCreateOption().flatMap((option) => {
+        const value = option.routineOption();
+        return value?.SECURITY_SYMBOL()
+          ? [
+              value.INVOKER_SYMBOL()
+                ? ("INVOKER" as const)
+                : ("DEFINER" as const),
+            ]
+          : [];
+      }) ?? [];
+    if (securityClauses.length > 1) return undefined;
     return {
       kind,
       name,
@@ -478,7 +491,9 @@ export function extractServerCreate(
       dynamicDependencies,
       definerUser,
       definerHost,
+      ...(routine ? { routineSecurity: securityClauses[0] ?? "DEFINER" } : {}),
     };
+  }
   const declaredAlgorithm = view.viewReplaceOrAlgorithm()?.viewAlgorithm();
   const algorithm = declaredAlgorithm?.MERGE_SYMBOL()
     ? "MERGE"

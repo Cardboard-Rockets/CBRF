@@ -6,6 +6,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 
 class FakeModule:
@@ -39,6 +40,23 @@ class BridgeSmoke(unittest.TestCase):
 
     def test_protocol(self):
         self.assertEqual(self.plugin._run_bridge({"operation": "ping"}), {"protocol": 1})
+
+    def test_node_discovery_skips_an_older_installation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            child = pathlib.Path(directory)
+            executable = "node.exe" if os.name == "nt" else "node"
+            old = str(child / "old" / executable)
+            new = str(child / "new" / executable)
+            with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(
+                    [str(child / "old"), str(child / "new")])}, clear=True), \
+                    mock.patch.object(self.plugin.os.path, "isfile",
+                                      side_effect=lambda path: path in (old, new)), \
+                    mock.patch.object(self.plugin.os, "access", return_value=True), \
+                    mock.patch.object(self.plugin.subprocess, "run",
+                        side_effect=[types.SimpleNamespace(returncode=0, stdout=b"v20.20.2"),
+                                     types.SimpleNamespace(returncode=0, stdout=b"v24.23.0")]) as run:
+                self.assertEqual(self.plugin._node(), new)
+                self.assertEqual([call.args[0][0] for call in run.call_args_list], [old, new])
 
     def test_unicode_path_validate(self):
         with tempfile.TemporaryDirectory(prefix="CBRF тест ") as directory:

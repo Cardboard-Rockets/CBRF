@@ -39,19 +39,41 @@ def _node():
     candidates.extend(os.path.join(folder, suffix) for folder in
                       os.environ.get("PATH", "").split(os.pathsep)
                       if os.path.isabs(folder) and os.path.normcase(os.path.realpath(folder)) != cwd)
+    env = _node_environment()
+    checked = set()
     for entry in candidates:
-        if os.path.isabs(entry) and os.path.isfile(entry) and os.access(entry, os.X_OK):
-            return entry
+        resolved = os.path.normcase(os.path.realpath(entry))
+        if (resolved in checked or not os.path.isabs(entry) or
+                not os.path.isfile(entry) or not os.access(entry, os.X_OK)):
+            continue
+        checked.add(resolved)
+        try:
+            result = subprocess.run(
+                [entry, "--version"], env=env, shell=False, timeout=3,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            value = result.stdout.decode("ascii").strip()
+            major = value[1:].split(".", 1)[0] if value.startswith("v") else ""
+            if result.returncode == 0 and major.isdigit() and int(major) >= 24:
+                return entry
+        except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
+            continue
     return None
+
+
+def _node_environment():
+    env = dict(os.environ)
+    env.pop("NODE_OPTIONS", None)
+    env.pop("NODE_PATH", None)
+    return env
 
 
 def _run_bridge(request):
     node = _node()
     if not node:
         return {"error": "Node.js 24+ was not found. Install it and restart Workbench."}
-    env = dict(os.environ)
-    env.pop("NODE_OPTIONS", None)
-    env.pop("NODE_PATH", None)
+    env = _node_environment()
     try:
         bundle = gzip.decompress(base64.b64decode(_ENGINE))
         if hashlib.sha256(bundle).hexdigest() != _ENGINE_HASH:

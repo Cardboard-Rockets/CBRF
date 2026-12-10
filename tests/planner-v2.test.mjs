@@ -104,8 +104,26 @@ it("previews only object summaries and never exposes the object body", async () 
       name: "later",
       status: "missing",
       dependencies: ["view:earlier"],
+      definer: "root@localhost",
+      security: "DEFINER",
     });
   }));
+
+it("previews routine SQL SECURITY without disclosing the body", async () =>
+  withFile(
+    "procedure@p\n|() SQL SECURITY INVOKER SELECT 'private-body-token'\n---\n",
+    async (file) => {
+      const result = await dryRunFile(file, adapter());
+      expect(result.status).toBe("ready");
+      expect(result.objects[0]).toMatchObject({
+        kind: "procedure",
+        name: "p",
+        definer: "root@localhost",
+        security: "INVOKER",
+      });
+      expect(JSON.stringify(result)).not.toContain("private-body-token");
+    },
+  ));
 
 it("requires the target schema to match the first line", async () =>
   withFile(mixed, async (file) => {

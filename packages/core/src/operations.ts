@@ -20,7 +20,7 @@ import type {
 } from "./operation-journal.js";
 import { readCbrfDatabase } from "./parser.js";
 import { planImportFile, type PlannerOptions } from "./planner.js";
-import { dryRunMySQLFile, validateFile } from "./preview.js";
+import { dryRunMySQLFile, previewSqlObjects, validateFile } from "./preview.js";
 
 const origin = pointSpan({ line: 1, column: 1, byteOffset: 0 });
 const fail = (code: string) => new CbrfError(code, origin, "semantic");
@@ -305,13 +305,7 @@ export async function runOperation(
           try {
             if (plan.version) {
               report.version = plan.version;
-              report.plannedObjects =
-                plan.objects?.map(({ definition, status, dependencies }) => ({
-                  kind: definition.kind,
-                  name: definition.name,
-                  status,
-                  dependencies: [...dependencies],
-                })) ?? [];
+              report.plannedObjects = previewSqlObjects(plan.objects);
             }
             if (plan.status !== "ready") {
               report.diagnostics = [...plan.diagnostics];
@@ -561,8 +555,8 @@ export function formatOperationReport(
               ? "Предпросмотр SQL-объектов:"
               : "SQL object preview:",
             ...report.plannedObjects.map(
-              ({ kind, name, status, dependencies }) =>
-                `  ${clean(kind)}:${clean(name)} (${statusText(status)})${dependencies.length ? " → " + list(dependencies) : ""}`,
+              ({ kind, name, status, dependencies, definer, security }) =>
+                `  ${clean(kind)}:${clean(name)} (${statusText(status)})${definer ? " | DEFINER: " + clean(definer) : ""}${security ? " | SQL SECURITY: " + clean(security) : ""}${dependencies.length ? " → " + list(dependencies) : ""}`,
             ),
           ]
         : []),

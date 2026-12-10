@@ -1,0 +1,52 @@
+{
+  "CBRF 2.0 header": {
+    "prefix": "cbrf2-header",
+    "body": ["${1:database}", "%CBRF 2.0", "$0"],
+    "description": "CBRF 2.0 file header (target schema named on the first line)"
+  },
+  "CBRF 2.0 view": {
+    "prefix": "cbrf2-view",
+    "body": [
+      "view@${1:view_name}",
+      "|AS SELECT ${2:column_name} FROM ${3:table_name}",
+      "---",
+      "$0"
+    ],
+    "description": "View definition under %CBRF 2.0; omit CREATE VIEW"
+  },
+  "CBRF 2.0 trigger": {
+    "prefix": "cbrf2-trigger",
+    "body": [
+      "trigger@${1:trigger_name}",
+      "|BEFORE INSERT ON ${2:table_name} FOR EACH ROW",
+      "|SET NEW.${3:column_name} = ${4:0}",
+      "---",
+      "$0"
+    ],
+    "description": "Trigger definition under %CBRF 2.0; omit CREATE TRIGGER"
+  },
+  "CBRF 2.0 procedure": {
+    "prefix": "cbrf2-procedure",
+    "body": [
+      "procedure@${1:procedure_name}",
+      "|(IN ${2:input_value} INT)",
+      "|BEGIN",
+      "|  SELECT ${2:input_value};",
+      "|END",
+      "---",
+      "$0"
+    ],
+    "description": "Procedure definition under %CBRF 2.0; omit CREATE PROCEDURE and DELIMITER"
+  },
+  "CBRF 2.0 function": {
+    "prefix": "cbrf2-function",
+    "body": [
+      "function@${1:function_name}",
+      "|(${2:input_value} INT) RETURNS INT DETERMINISTIC NO SQL",
+      "|RETURN ${2:input_value}",
+      "---",
+      "$0"
+    ],
+    "description": "Function definition under %CBRF 2.0; omit CREATE FUNCTION"
+  }
+}

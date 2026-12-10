@@ -103,7 +103,7 @@ export function resolveToolsPanel({
       );
       return Number.isInteger(answer) ? choices[answer] : undefined;
     },
-    async pickMany(title, choices) {
+    async pickMany(title, choices, returnIndexes = false) {
       const answer = await ask({
         mode: "many",
         title,
@@ -114,7 +114,9 @@ export function resolveToolsPanel({
         answer.length <= choices.length &&
         answer.every((i) => Number.isInteger(i) && i >= 0 && i < choices.length)
       )
-        return [...new Set(answer)].map((i) => choices[i]);
+        return [...new Set(answer)].map((i) =>
+          returnIndexes ? i : choices[i],
+        );
       return undefined;
     },
     async confirm(title, accept, detail, signal) {

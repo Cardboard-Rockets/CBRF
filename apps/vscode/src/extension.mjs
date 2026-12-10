@@ -14,6 +14,7 @@ import {
   validateDocument,
   writeOperationLog,
 } from "@cbrf-local/core";
+import { exportScope, importPolicy } from "./v2-flow.mjs";
 import { resolveToolsPanel } from "./tools-panel.mjs";
 import { formatDiagnostic } from "@cbrf-local/i18n";
 
@@ -409,16 +410,32 @@ export function activate(context) {
       const expectedSourceSha256 = execute
         ? await hashFile(file, opts.signal)
         : undefined;
-      const review = await runOperation(
-        {
-          operation: "dry-run",
-          file,
-          connection: target.config,
-          databaseFromFile: true,
-        },
+      const request = {
+        file,
+        connection: target.config,
+        databaseFromFile: true,
+      };
+      let review = await runOperation(
+        { ...request, operation: "dry-run" },
         opts,
       );
       showReport(review, send);
+      let sqlObjectPolicy;
+      if (review.version === "2.0" && !opts.signal.aborted) {
+        sqlObjectPolicy = await importPolicy({
+          choose: panelUi?.pick ?? selectOne,
+          signal: opts.signal,
+          tr,
+        });
+        if (!sqlObjectPolicy || opts.signal.aborted) return;
+        if (Object.keys(sqlObjectPolicy).length) {
+          review = await runOperation(
+            { ...request, operation: "dry-run", sqlObjectPolicy },
+            opts,
+          );
+          showReport(review, send);
+        }
+      }
       if (!execute || review.status !== "success" || opts.signal.aborted)
         return;
       if (expectedSourceSha256 !== (await hashFile(file, opts.signal))) {
@@ -431,14 +448,29 @@ export function activate(context) {
         return;
       }
       const title = tr("Import into MySQL", "Импортировать в MySQL");
-      const question = tr(
-        `Import ${review.counts.planned} planned records into ${target.name} / ${review.database}?`,
-        `Импортировать ${review.counts.planned} записей в ${target.name} / ${review.database}?`,
-      );
-      const detail = tr(
-        "Newly created tables can remain if row changes are rolled back.",
-        "После отката изменений строк созданные таблицы могут остаться.",
-      );
+      const pendingObjects = review.plannedObjects?.filter(
+        ({ status }) => status === "missing",
+      ).length;
+      const question =
+        review.version === "2.0"
+          ? tr(
+              `Import ${review.counts.planned} planned records and create ${pendingObjects ?? 0} SQL objects in ${target.name} / ${review.database}?`,
+              `Импортировать ${review.counts.planned} записей и создать SQL-объекты (${pendingObjects ?? 0}) в ${target.name} / ${review.database}?`,
+            )
+          : tr(
+              `Import ${review.counts.planned} planned records into ${target.name} / ${review.database}?`,
+              `Импортировать ${review.counts.planned} записей в ${target.name} / ${review.database}?`,
+            );
+      const detail =
+        review.version === "2.0"
+          ? tr(
+              "Import only trusted SQL definitions. Created tables and SQL objects can remain after an error. If trigger creation fails after commit, the imported rows remain.",
+              "Импортируй SQL-определения только из доверенного источника. Таблицы и SQL-объекты могут остаться после ошибки. Если создание триггеров не удалось после фиксации, импортированные строки останутся.",
+            )
+          : tr(
+              "Newly created tables can remain if row changes are rolled back.",
+              "После отката изменений строк созданные таблицы могут остаться.",
+            );
       const answer = panelUi
         ? (await panelUi.confirm(question, title, detail, opts.signal))
           ? title
@@ -463,6 +495,7 @@ export function activate(context) {
             databaseFromFile: true,
             confirmed: true,
             expectedSourceSha256,
+            ...(sqlObjectPolicy && { sqlObjectPolicy }),
           },
           opts,
         ),
@@ -498,36 +531,43 @@ export function activate(context) {
     const target = panelUi?.target ?? (await connected());
     if (!target) return;
     const pick = panelUi?.pick ?? selectOne;
+    const version = await pick(tr("CBRF file format", "Формат файла CBRF"), [
+      { label: tr("CBRF 1.0 (default)", "CBRF 1.0 (по умолчанию)"), id: "1.0" },
+      {
+        label: "CBRF 2.0",
+        description: tr(
+          "Supports SQL objects and table data",
+          "Поддерживает SQL-объекты и данные таблиц",
+        ),
+        id: "2.0",
+      },
+    ]);
+    if (!version) return;
     const mode = await pick(tr("Export mode", "Режим экспорта"), [
       { label: tr("Structure and data", "Структура и данные"), id: "both" },
       { label: tr("Structure only", "Только структура"), id: "structure" },
       { label: tr("Data only", "Только данные"), id: "data" },
     ]);
     if (!mode) return;
-    const scope = await pick(tr("Tables to export", "Таблицы для экспорта"), [
-      {
-        label: tr("All visible base tables", "Все видимые базовые таблицы"),
-        id: "all",
-      },
-      { label: tr("Choose tables", "Выбрать таблицы"), id: "selected" },
-    ]);
+    const scope = await exportScope({
+      version: version.id,
+      mode: mode.id,
+      choose: pick,
+      inventory: () => MySQLExportSession.connect(target.config),
+      pickMany:
+        panelUi?.pickMany ??
+        (async (title, names, returnIndexes) => {
+          const picked = await vscode.window.showQuickPick(
+            names.map((label, index) => ({ label, index })),
+            { canPickMany: true, title, ignoreFocusOut: true },
+          );
+          return picked?.map(({ label, index }) =>
+            returnIndexes ? index : label,
+          );
+        }),
+      tr,
+    });
     if (!scope) return;
-    let tables;
-    if (scope.id === "selected") {
-      const viewer = await MySQLExportSession.connect(target.config);
-      try {
-        const names = await viewer.listTables();
-        tables = panelUi
-          ? await panelUi.pickMany(tr("Choose tables", "Выбери таблицы"), names)
-          : await vscode.window.showQuickPick(names, {
-              canPickMany: true,
-              title: tr("Choose tables", "Выбери таблицы"),
-            });
-      } finally {
-        await viewer.close();
-      }
-      if (!tables?.length) return;
-    }
     const uri = await vscode.window.showSaveDialog({
       filters: fileFilter,
       title: tr("Save CBRF export", "Сохранить экспорт CBRF"),
@@ -540,15 +580,15 @@ export function activate(context) {
         operation: "export",
         file: uri.fsPath,
         connection: target.config,
-        export: { mode: mode.id, overwrite, ...(tables ? { tables } : {}) },
+        export: { mode: mode.id, version: version.id, overwrite, ...scope },
       };
       let report = await runOperation(request, opts);
       if (report.status === "needs-dependency-choice" && !opts.signal.aborted) {
         const choice = await pick(
-          tr("Related tables are not selected", "Связанные таблицы не выбраны"),
+          tr("Dependencies are not selected", "Зависимости не выбраны"),
           [
             {
-              label: tr("Include related tables", "Добавить связанные таблицы"),
+              label: tr("Include dependencies", "Добавить зависимости"),
               description: report.missingDependencies.join(", "),
               value: "include",
             },
@@ -712,7 +752,7 @@ export function activate(context) {
       if (controller.signal.aborted || doc.version !== version) return;
       diagnostics.set(
         doc.uri,
-        result.diagnostics.map(({ code, span }) => {
+        result.diagnostics.map(({ code, span, sqlObject }) => {
           const line = Math.max(
             0,
             Math.min(doc.lineCount - 1, span.start.line - 1),
@@ -729,7 +769,14 @@ export function activate(context) {
           );
           const item = new vscode.Diagnostic(
             lineRange,
-            formatDiagnostic(code, locale()),
+            formatDiagnostic(code, locale()) +
+              (sqlObject?.kind && sqlObject?.name
+                ? " (" +
+                  sqlObject.kind +
+                  ": " +
+                  sqlObject.name.replace(/[\p{Cc}\p{Cf}]/gu, "") +
+                  ")"
+                : ""),
             vscode.DiagnosticSeverity.Error,
           );
           item.code = code;
@@ -770,6 +817,26 @@ export function activate(context) {
       pending.get(key)?.abort();
       diagnostics.delete(doc.uri);
     }),
+    vscode.languages.registerHoverProvider("cbrf", {
+      provideHover(doc, position) {
+        const line = doc.lineAt(position).text;
+        if (/^%CBRF\s+2\.0\s*$/.test(line))
+          return new vscode.Hover(
+            tr(
+              "CBRF 2.0 adds views, triggers, procedures and functions. The first line is still the target database.",
+              "CBRF 2.0 добавляет представления, триггеры, процедуры и функции. Первая строка по-прежнему задаёт целевую базу.",
+            ),
+          );
+        if (/^(?:view|trigger|procedure|function)@/.test(line))
+          return new vscode.Hover(
+            tr(
+              "A CBRF 2.0 SQL block. Prefix each SQL line with |, omit CREATE and DELIMITER, and close the block with ---. Import only from trusted sources.",
+              "SQL-блок CBRF 2.0. Начинай каждую строку SQL с |, не повторяй CREATE и DELIMITER, завершай блок строкой ---. Импортируй только из доверенных источников.",
+            ),
+          );
+        return undefined;
+      },
+    }),
     vscode.languages.registerCompletionItemProvider(
       "cbrf",
       {
@@ -798,7 +865,7 @@ export function activate(context) {
                   vscode.CompletionItemKind.Keyword,
                 ),
             );
-          return ["%CBRF 1.0", "---"].map(
+          return ["%CBRF 1.0", "%CBRF 2.0", "---"].map(
             (item) =>
               new vscode.CompletionItem(
                 item,

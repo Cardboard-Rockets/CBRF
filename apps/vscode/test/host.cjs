@@ -85,6 +85,29 @@ exports.run = async () => {
   );
   assert.equal(doc.isDirty, true);
   assert.equal(await doc.save(), true);
+  const v2path = join(root, "format-v2.cbrf");
+  await writeFile(
+    v2path,
+    "fixture_db\n%CBRF 2.0\nview@example\n|AS SELECT 1\n---\n",
+  );
+  const v2uri = vscode.Uri.file(v2path);
+  const v2doc = await vscode.workspace.openTextDocument(v2uri);
+  assert.equal(v2doc.languageId, "cbrf");
+  const hover = await vscode.commands.executeCommand(
+    "vscode.executeHoverProvider",
+    v2uri,
+    new vscode.Position(2, 2),
+  );
+  assert.ok(hover.length, "CBRF 2.0 object hover is registered");
+  const v2completions = await vscode.commands.executeCommand(
+    "vscode.executeCompletionItemProvider",
+    v2uri,
+    new vscode.Position(1, 0),
+  );
+  assert.ok(
+    v2completions.items.some((entry) => entry.label === "%CBRF 2.0"),
+    "CBRF 2.0 version completion is registered",
+  );
   console.log(
     "CBRF extension-host smoke: language, completion, diagnostics and side-by-side custom editor passed",
   );

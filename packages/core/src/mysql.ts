@@ -344,8 +344,8 @@ export class MySQLAdapter {
   }
   async sqlPlanningContext(signal?: AbortSignal): Promise<SqlPlanningContext> {
     const [context] = await this.#rows(
-      "SELECT CURRENT_USER() AS account, @@collation_database AS databaseCollation, @@character_set_client AS characterSetClient, @@collation_connection AS collationConnection, @@sql_mode AS sqlMode",
-      [],
+      "SELECT CURRENT_USER() AS account, DEFAULT_COLLATION_NAME AS databaseCollation, @@character_set_client AS characterSetClient, @@collation_connection AS collationConnection FROM information_schema.SCHEMATA WHERE BINARY SCHEMA_NAME = BINARY ?",
+      [this.database],
       signal,
     );
     const account = String(context?.account ?? "");
@@ -1057,10 +1057,17 @@ export class MySQLImportSession {
       throw new ImportSessionError("INVALID_IMPORT_PLAN");
     if (this.#transaction)
       throw new ImportSessionError("IMPORT_DDL_IN_TRANSACTION");
+    // The adapter deliberately connects without a default schema. Set the
+    // canonical target on this dedicated session for CREATE and local references.
+    await this.#query(`USE ${quoteIdentifier(this.adapter.database)}`);
     const [context] = await this.#query<RowDataPacket[]>(
-      "SELECT @@sql_mode AS sqlMode, @@character_set_client AS clientCharset, @@collation_connection AS connectionCollation, @@collation_database AS databaseCollation",
+      "SELECT DATABASE() AS selected, @@sql_mode AS sqlMode, @@character_set_client AS clientCharset, @@collation_connection AS connectionCollation, @@collation_database AS databaseCollation",
     );
-    if (!context || context.databaseCollation !== compiled.databaseCollation)
+    if (
+      !context ||
+      context.selected !== this.adapter.database ||
+      context.databaseCollation !== compiled.databaseCollation
+    )
       throw new ImportSessionError("CBRF_V2_OBJECT_INCOMPATIBLE");
     const previous = {
       sql_mode: String(context.sqlMode),
@@ -1084,7 +1091,7 @@ export class MySQLImportSession {
         ),
       ) ||
       (previous.character_set_client !== next.character_set_client &&
-        /[^\x00-\x7f]/u.test(compiled.sql))
+        !/^\p{ASCII}*$/u.test(compiled.sql))
     )
       throw new ImportSessionError("CBRF_V2_OBJECT_CONTEXT_UNAVAILABLE");
     const changed = names.filter((name) => previous[name] !== next[name]);

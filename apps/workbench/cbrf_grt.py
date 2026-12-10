@@ -432,8 +432,13 @@ class CbrfWindow:
             request["connection"] = config
         if operation == "export":
             selection = self.tables.get_selected_index()
-            mode = _MODES[self.mode.get_selected_index()]
-            version = _FORMATS[self.version.get_selected_index()]
+            mode_index = self.mode.get_selected_index()
+            version_index = self.version.get_selected_index()
+            if not (0 <= mode_index < len(_MODES) and 0 <= version_index < len(_FORMATS)):
+                self.status.set_text("Choose an export mode and file format.")
+                return
+            mode = _MODES[mode_index]
+            version = _FORMATS[version_index]
             request.update(mode=mode, version=version)
             scope = self._scope(config)
             objects = self.objects.get_selected_index() if version == "2.0" and mode != "data" else 0

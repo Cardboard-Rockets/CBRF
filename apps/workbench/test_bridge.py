@@ -1,5 +1,6 @@
 """Portable integration smoke: real Python subprocess, packaged Node core."""
 import importlib.util
+import os
 import pathlib
 import sys
 import tempfile
@@ -148,6 +149,11 @@ class ExportFlow(unittest.TestCase):
             self.assertEqual(events[1][1]["tables"], ["sample"])
             self.assertEqual(events[1][1]["mode"], "data")
 
+    def test_no_format_selection_never_falls_through_to_v2(self):
+        window, events = self.make_window(None, version=-1)
+        window.operate("export")
+        self.assertEqual([kind for kind, _ in events], ["status"])
+
     def test_v2_export_sends_typed_objects_and_no_explicit_tables_for_object_only(self):
         with tempfile.TemporaryDirectory() as directory:
             path = str(pathlib.Path(directory) / "test.cbrf")
@@ -242,6 +248,72 @@ class ImportFlow(unittest.TestCase):
                     self.assertEqual(execute["sqlObjectPolicy"], preview["sqlObjectPolicy"])
                 else:
                     self.assertEqual(len(events), 1)
+
+
+@unittest.skipUnless(os.environ.get("CBRF_WORKBENCH_REAL_TEST") == "yes",
+                     "requires the disposable MySQL CI container")
+class RealBridgeRoundTrip(unittest.TestCase):
+    def test_import_and_export_both_formats_with_typed_v2_dependencies(self):
+        self.assertEqual(os.environ.get("CBRF_TEST_ISOLATED"), "yes")
+        port = int(os.environ["CBRF_TEST_PORT"])
+        self.assertTrue(1 <= port <= 65535)
+        plugin = load_built_plugin()
+        connection = {"host": "127.0.0.1", "port": port, "user": "root",
+                      "database": "cbrf_stage1", "password": "", "tls": False}
+        with tempfile.TemporaryDirectory() as directory:
+            journal = str(pathlib.Path(directory) / "journal")
+            for version, table in (("1.0", "wb_bridge_v1"), ("2.0", "wb_bridge_v2")):
+                with self.subTest(version=version):
+                    source = pathlib.Path(directory) / (table + ".cbrf")
+                    destination = pathlib.Path(directory) / (table + "-exported.cbrf")
+                    lines = ["cbrf_stage1", "%CBRF " + version,
+                             "@" + table, "|id INT NOT NULL PRIMARY KEY", "---"]
+                    if version == "2.0":
+                        lines += ["view@wb_bridge_view", "|AS SELECT id FROM wb_bridge_v2", "---"]
+                    lines += ["|" + table + "|", "|id", "---", '!"1"', "---", ""]
+                    body = "\n".join(lines)
+                    source.write_text(body, encoding="utf-8")
+                    request = {"file": str(source), "journal": journal,
+                               "connection": dict(connection, database="not_the_import_target")}
+                    if version == "2.0":
+                        request["sqlObjectPolicy"] = {"definer": "current-user",
+                                                      "allowExistingTriggers": False}
+                    preview = plugin._run_bridge(dict(request, operation="dry-run", preparing=True))
+                    self.assertEqual(preview.get("status"), "success", preview)
+                    self.assertEqual(preview["version"], version)
+                    self.assertEqual(preview["database"], "cbrf_stage1")
+                    self.assertEqual(preview["planned"], 1)
+                    if version == "2.0":
+                        self.assertIn("wb_bridge_view", preview["text"])
+                    confirmed = dict(request, operation="import", confirmed=True, sha=preview["sha"])
+                    source.write_text(body + "# changed after approval\n", encoding="utf-8")
+                    changed = plugin._run_bridge(confirmed)
+                    self.assertEqual(changed.get("status"), "failed", changed)
+                    source.write_text(body, encoding="utf-8")
+                    imported = plugin._run_bridge(confirmed)
+                    self.assertEqual(imported.get("status"), "success", imported)
+                    if version == "2.0":
+                        self.assertIn("Created SQL objects: view:wb_bridge_view", imported["text"])
+                        inventory = plugin._run_bridge({"operation": "objects",
+                                                        "connection": connection})
+                        self.assertIn({"kind": "view", "name": "wb_bridge_view"}, inventory["objects"])
+                    export = {"operation": "export", "version": version, "mode": "both",
+                              "file": str(destination), "connection": connection,
+                              "tables": [table]}
+                    if version == "2.0":
+                        export.update(tables=[], objects=[{"kind": "view", "name": "wb_bridge_view"}])
+                        dependencies = plugin._run_bridge(export)
+                        self.assertEqual(dependencies.get("status"), "needs-dependency-choice", dependencies)
+                        self.assertTrue(any(table in dep for dep in dependencies["missingDependencies"]))
+                        self.assertFalse(destination.exists())
+                        export["dependencyPolicy"] = "include"
+                    exported = plugin._run_bridge(export)
+                    self.assertEqual(exported.get("status"), "success", exported)
+                    payload = destination.read_text(encoding="utf-8")
+                    self.assertIn("%CBRF " + version, payload)
+                    self.assertIn(table, payload)
+                    self.assertIn('!"1"', payload)
+                    self.assertEqual("view@" in payload, version == "2.0")
 
 
 if __name__ == "__main__":

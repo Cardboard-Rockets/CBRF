@@ -235,6 +235,30 @@ async function checkMySQL(branch, image) {
       );
     });
     console.log(integration.stdout);
+    if (process.env.CBRF_WORKBENCH_REAL_TEST === "yes") {
+      const bridge = await exec(process.execPath, ["apps/workbench/test.mjs"], {
+        timeout: 90000,
+        windowsHide: true,
+        signal: stop.signal,
+        env: {
+          ...process.env,
+          CBRF_TEST_ISOLATED: "yes",
+          CBRF_TEST_PORT: port,
+        },
+      }).catch((error) => {
+        throw new Error(
+          [
+            "Packaged Workbench bridge integration failed.",
+            error.stdout,
+            error.stderr,
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          { cause: error },
+        );
+      });
+      console.log(bridge.stdout + bridge.stderr);
+    }
   } catch (error) {
     const reason = error.name === "AbortError" ? (error.cause ?? error) : error;
     const logs = await Promise.all(

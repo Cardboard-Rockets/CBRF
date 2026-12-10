@@ -55,7 +55,11 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: npm run build
+      - if: matrix.branch == '8.4'
+        run: npm run build:workbench
       - run: npm run check:mysql -- ${{ matrix.branch }}
+        env:
+          CBRF_WORKBENCH_REAL_TEST: ${{ matrix.branch == '8.4' && 'yes' || 'no' }}
 
   mysql-cross-version:
     name: MySQL ${{ matrix.source }} to ${{ matrix.target }} round trip

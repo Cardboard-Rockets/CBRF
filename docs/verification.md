@@ -15,6 +15,8 @@
 
 Доказательства: [сквозная матрица](https://github.com/Cardboard-Rockets/CBRF/actions/runs/48609216419), [реальный MySQL и собранный мост Workbench](https://github.com/Cardboard-Rockets/CBRF/actions/runs/48611928334), [Workbench на трёх ОС](https://github.com/Cardboard-Rockets/CBRF/actions/runs/48611928155), [установленный VSIX](https://github.com/Cardboard-Rockets/CBRF/actions/runs/48611928408), [нативные окна Workbench на Ubuntu](https://github.com/Cardboard-Rockets/CBRF/actions/runs/48612891674).
 
+Корпус проверок включает [пример из руководства](../examples/tasks-v2.cbrf): в CI он проходит предпросмотр и импорт в отдельную схему, затем проверяются представление и функция. Workflow CBRF checks можно повторно запустить из Actions без публикации пакетов.
+
 ## Измерения
 
 `npm run build` и `npm run benchmark:v2` запускают сравнение на синтетических данных. Для каждого сценария используются отдельный процесс Node и временный файл. Замер не включает MySQL или время сборки.

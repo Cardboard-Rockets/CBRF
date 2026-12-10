@@ -7,6 +7,8 @@ on:
       - "apps/workbench/**"
       - "apps/vscode/build.mjs"
       - "packages/**"
+      - "examples/**"
+      - "docs/using-cbrf-2.md"
       - "package*.json"
       - ".github/workflows/workbench.yml"
   pull_request:
@@ -14,6 +16,8 @@ on:
       - "apps/workbench/**"
       - "apps/vscode/build.mjs"
       - "packages/**"
+      - "examples/**"
+      - "docs/using-cbrf-2.md"
       - "package*.json"
       - ".github/workflows/workbench.yml"
 

@@ -23,10 +23,32 @@ import {
 } from "./model.js";
 import type { TableMetadata } from "./mysql-schema.js";
 import { validatePlannedRecord, plannedValueChecks } from "./planner-values.js";
+import type {
+  SqlObjectReference,
+  SqlObjectMetadataResult,
+} from "./mysql-object-metadata.js";
+import {
+  planSqlObjects,
+  type SqlPlanData,
+  type PlannedSqlObject,
+  type SqlPlanningContext,
+  type SqlPlanningPolicy,
+} from "./planner-sql-objects.js";
 
 export interface PlannerAdapter extends DependencyResolver {
   readonly database: string;
   checkDatabase(signal?: AbortSignal): Promise<boolean>;
+  sqlPlanningContext?(signal?: AbortSignal): Promise<SqlPlanningContext>;
+  checkSqlCreationContext?(
+    charset: string,
+    collation: string,
+    signal?: AbortSignal,
+  ): Promise<boolean>;
+  listSqlObjects?(signal?: AbortSignal): Promise<readonly SqlObjectReference[]>;
+  sqlObject?(
+    object: SqlObjectReference,
+    signal?: AbortSignal,
+  ): Promise<SqlObjectMetadataResult>;
   validatePlannedValue(
     table: string,
     name: string,
@@ -39,6 +61,7 @@ export interface PlannerOptions {
   signal?: AbortSignal;
   tempRoot?: string;
   expectedSourceSha256?: string;
+  sqlObjectPolicy?: SqlPlanningPolicy;
 }
 export interface PlannedRecord extends RecordEntry {
   sourceSelection: Selection;
@@ -52,6 +75,12 @@ export interface PlanFreshness {
   status: "current" | "source-changed" | "schema-changed" | "unverifiable";
 }
 export interface ImportPlan {
+  readonly version?: "2.0";
+  readonly objects?: readonly PlannedSqlObject[];
+  readonly sqlPhases?: {
+    readonly beforeRows: readonly SqlObjectReference[];
+    readonly afterRows: readonly SqlObjectReference[];
+  };
   readonly id: string;
   readonly status: "ready" | "invalid" | "unresolved";
   readonly diagnostics: readonly Diagnostic[];
@@ -183,6 +212,7 @@ export async function planImportFile(
   const { signal } = options;
   abort(signal);
   let document: ParsedDocument | undefined;
+  let sqlObjects: SqlPlanData | undefined;
   let resolved: RecordSpool | undefined;
   let dependency: DependencyResult | undefined;
   let disposed = false;
@@ -225,12 +255,6 @@ export async function planImportFile(
     }
     document = await parseDocument(source(), options);
     const sourceFingerprint = sourceHash.digest("hex");
-    // The tables-only planner must not silently ignore unplanned 2.0 objects.
-    if (document.version === "2.0") {
-      fail("CBRF_V2_PLANNER_NOT_AVAILABLE", document.versionSpan ?? origin);
-      await dispose();
-      return invalid();
-    }
     if (
       options.expectedSourceSha256 !== undefined &&
       sourceFingerprint !== options.expectedSourceSha256
@@ -238,6 +262,21 @@ export async function planImportFile(
       fail("INPUT_CHANGED");
       await dispose();
       return invalid();
+    }
+    if (document.version === "2.0") {
+      sqlObjects = await planSqlObjects(
+        document,
+        adapter,
+        options.sqlObjectPolicy,
+        signal,
+      );
+      diagnostics.push(...sqlObjects.diagnostics);
+      warnings.push(...sqlObjects.warnings);
+      if (sqlObjects.status !== "ready") {
+        status = sqlObjects.status;
+        await dispose();
+        return invalid();
+      }
     }
     const database = adapter.database;
     const settings = JSON.stringify(adapter.server);
@@ -490,6 +529,19 @@ export async function planImportFile(
             return { status: "schema-changed" };
         }
         if (expected.size) return { status: "schema-changed" };
+        if (sqlObjects) {
+          const fresh = await planSqlObjects(
+            readyDocument,
+            current,
+            options.sqlObjectPolicy,
+            s,
+          );
+          if (
+            fresh.status !== "ready" ||
+            fresh.fingerprint !== sqlObjects.fingerprint
+          )
+            return { status: "schema-changed" };
+        }
         return { status: "current" };
       } catch {
         abort(s);
@@ -498,6 +550,16 @@ export async function planImportFile(
     }
     const plan: ImportPlan = {
       id,
+      ...(sqlObjects
+        ? {
+            version: "2.0" as const,
+            objects: frozen(sqlObjects.objects),
+            sqlPhases: frozen({
+              beforeRows: sqlObjects.beforeRows,
+              afterRows: sqlObjects.afterRows,
+            }),
+          }
+        : {}),
       status: "ready",
       diagnostics: frozen([]),
       warnings: frozen([...warnings]),
@@ -514,7 +576,9 @@ export async function planImportFile(
       },
       dispose,
     };
-    executionPlans.set(plan, verifyFreshness);
+    // Stage 06 prepares a read-only V2 plan. Only the V1 executor is
+    // registered until it can execute every V2 phase.
+    if (!sqlObjects) executionPlans.set(plan, verifyFreshness);
     return Object.freeze(plan);
   } catch (error) {
     await dispose();
@@ -530,6 +594,9 @@ export async function planImportFile(
   function invalid(): ImportPlan {
     return Object.freeze({
       id,
+      ...(sqlObjects
+        ? { version: "2.0" as const, objects: frozen(sqlObjects.objects) }
+        : {}),
       status,
       diagnostics: frozen(diagnostics),
       warnings: frozen([...warnings]),

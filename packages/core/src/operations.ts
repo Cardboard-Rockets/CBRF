@@ -79,6 +79,7 @@ export interface OperationTableStats extends ImportTableOutcome {
 }
 
 export interface OperationReport {
+  plannedObjects?: NonNullable<import("./preview.js").DryRunResult["objects"]>;
   exportedObjects?: import("./mysql-object-metadata.js").SqlObjectReference[];
   id: string;
   operation: OperationKind;
@@ -227,6 +228,8 @@ export async function runOperation(
         report.diagnostics = [...result.diagnostics];
         report.warnings = [...result.warnings];
         report.counts.planned = result.plannedRecords;
+        if (result.version) report.version = result.version;
+        if (result.objects) report.plannedObjects = result.objects;
         report.tables = result.tables.map((table) => ({
           ...emptyCounters(),
           name: table.name,
@@ -262,6 +265,10 @@ export async function runOperation(
               report.diagnostics = [...plan.diagnostics];
               report.warnings = [...plan.warnings];
               break;
+            }
+            if (plan.version === "2.0") {
+              report.version = "2.0";
+              throw fail("CBRF_V2_EXECUTOR_NOT_AVAILABLE");
             }
             await save("write-pending");
             handedOff = true;

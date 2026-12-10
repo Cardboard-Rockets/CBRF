@@ -145,6 +145,7 @@ export async function executeImport(
   try {
     notify("checking");
     checkCancelled();
+    if (plan.version === "2.0") throw failure("CBRF_V2_EXECUTOR_NOT_AVAILABLE");
     if (!isPreparedImportPlan(plan) || plan.status !== "ready")
       throw failure("INVALID_IMPORT_PLAN");
     const counts = new Map(

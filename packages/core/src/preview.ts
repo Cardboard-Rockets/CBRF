@@ -73,6 +73,15 @@ export interface DryRunTable {
 }
 
 export interface DryRunResult {
+  version?: "2.0";
+  objects?: readonly {
+    kind: string;
+    name: string;
+    status: string;
+    dependencies: string[];
+  }[];
+  sqlPhases?: ImportPlan["sqlPhases"];
+
   operation: "dry-run";
   status: "ready" | "invalid" | "unresolved" | "stale" | "failed" | "cancelled";
   diagnostics: readonly Diagnostic[];
@@ -117,6 +126,19 @@ export async function dryRunFile(
     const result: DryRunResult = {
       operation: "dry-run",
       status: plan.status,
+      ...(plan.version
+        ? {
+            version: plan.version,
+            objects:
+              plan.objects?.map(({ definition, status, dependencies }) => ({
+                kind: definition.kind,
+                name: definition.name,
+                status,
+                dependencies: [...dependencies],
+              })) ?? [],
+            ...(plan.sqlPhases ? { sqlPhases: plan.sqlPhases } : {}),
+          }
+        : {}),
       diagnostics: [...plan.diagnostics],
       warnings: [...plan.warnings],
       createOrder: [...plan.createOrder],

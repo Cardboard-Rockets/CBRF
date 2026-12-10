@@ -1607,6 +1607,22 @@ test("CBRF 2.0 object profile examples compile and expose metadata on real MySQL
       });
       assert.equal(exported.status, "exported");
       assert.equal(exported.objects.length, 5);
+      const planned = await planImportFile(file, adapter, {
+        sqlObjectPolicy: { allowDynamicDependencies: true },
+      });
+      try {
+        assert.equal(
+          planned.status,
+          "ready",
+          JSON.stringify(planned.diagnostics),
+        );
+        assert.ok(
+          planned.objects.every(({ status }) => status === "equivalent"),
+        );
+        assert.equal((await planned.checkFreshness()).status, "current");
+      } finally {
+        await planned.dispose();
+      }
       const parsed = await parseFile(file);
       try {
         assert.equal(parsed.version, "2.0");

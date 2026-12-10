@@ -146,7 +146,7 @@ it("never marks an envelope-only object checked and rejects data selection again
   expect(invalid.diagnostics[0].code).toBe("VIEW_SELECTED_FOR_DATA");
 });
 
-it("blocks planning 2.0 before reading table metadata or exposing records", async () => {
+it("blocks planning 2.0 with no object capabilities before exposing records", async () => {
   const temp = await mkdtemp(join(tmpdir(), "cbrf-v2-planner-"));
   const path = join(temp, "source.cbrf");
   try {
@@ -158,8 +158,10 @@ it("blocks planning 2.0 before reading table metadata or exposing records", asyn
       table,
     });
     try {
-      expect(plan.status).toBe("invalid");
-      expect(plan.diagnostics[0].code).toBe("CBRF_V2_PLANNER_NOT_AVAILABLE");
+      expect(plan.status).toBe("unresolved");
+      expect(plan.diagnostics[0].code).toBe(
+        "CBRF_V2_OBJECT_CONTEXT_UNAVAILABLE",
+      );
       expect(table).not.toHaveBeenCalled();
       expect(() => plan.records()).toThrow();
     } finally {

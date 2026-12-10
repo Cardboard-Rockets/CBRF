@@ -5,6 +5,7 @@ import { dependencyCast, metadataDefinition } from "./dependency-mysql.js";
 import { MySQLExportSession } from "./export-mysql.js";
 import type { Definition } from "./parser.js";
 import type { DdlNode } from "./ddl.js";
+import type { SqlPlanningContext } from "./planner-sql-objects.js";
 import {
   listSqlObjects,
   readSqlObject,
@@ -324,6 +325,55 @@ export class MySQLAdapter {
     } finally {
       signal?.removeEventListener("abort", abort);
     }
+  }
+  async checkSqlCreationContext(
+    charset: string,
+    collation: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const rows = await this.#rows(
+      "SELECT COLLATION_NAME FROM INFORMATION_SCHEMA.COLLATIONS WHERE BINARY CHARACTER_SET_NAME = BINARY ? AND BINARY COLLATION_NAME = BINARY ?",
+      [charset, collation],
+      signal,
+    );
+    return rows.length === 1;
+  }
+  async sqlPlanningContext(signal?: AbortSignal): Promise<SqlPlanningContext> {
+    const [context] = await this.#rows(
+      "SELECT CURRENT_USER() AS account, @@collation_database AS databaseCollation, @@character_set_client AS characterSetClient, @@collation_connection AS collationConnection, @@sql_mode AS sqlMode",
+      [],
+      signal,
+    );
+    const account = String(context?.account ?? "");
+    const split = account.lastIndexOf("@");
+    if (split < 0) throw failure("CBRF_V2_OBJECT_CONTEXT_UNAVAILABLE");
+    const accountLiteral = (part: string) =>
+      "'" + part.replaceAll("'", "''") + "'";
+    const grantee =
+      accountLiteral(account.slice(0, split)) +
+      "@" +
+      accountLiteral(account.slice(split + 1));
+    const grants = await this.#rows(
+      "SELECT 'global' AS grantScope, PRIVILEGE_TYPE AS privilege FROM INFORMATION_SCHEMA.USER_PRIVILEGES WHERE BINARY GRANTEE = BINARY ? " +
+        "UNION ALL SELECT 'schema', PRIVILEGE_TYPE FROM INFORMATION_SCHEMA.SCHEMA_PRIVILEGES WHERE BINARY GRANTEE = BINARY ? AND BINARY TABLE_SCHEMA = BINARY ?",
+      [grantee, grantee, this.database],
+      signal,
+    );
+    const extract = (scope: string) =>
+      grants
+        .filter((row) => row.grantScope === scope)
+        .map((row) => String(row.privilege))
+        .sort();
+    return {
+      account,
+      serverVersion: this.server.version,
+      databaseCollation: String(context?.databaseCollation ?? ""),
+      characterSetClient: String(context?.characterSetClient ?? ""),
+      collationConnection: String(context?.collationConnection ?? ""),
+      sqlMode: String(context?.sqlMode ?? ""),
+      globalPrivileges: extract("global"),
+      schemaPrivileges: extract("schema"),
+    };
   }
   async listSqlObjects(signal?: AbortSignal): Promise<SqlObjectReference[]> {
     return listSqlObjects(

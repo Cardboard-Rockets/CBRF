@@ -17,6 +17,11 @@ export * from "./comparator.js";
 export * from "./dependency.js";
 export * from "./dependency-mysql.js";
 export * from "./planner.js";
+export type {
+  PlannedSqlObject,
+  SqlPlanningPolicy,
+  SqlPlanningContext,
+} from "./planner-sql-objects.js";
 export * from "./ddl-generator.js";
 export * from "./executor.js";
 export * from "./import-session.js";

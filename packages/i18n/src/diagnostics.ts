@@ -54,6 +54,42 @@ const diagnosticMessages: Readonly<
     ru: "Экспортированы только объекты, видимые выбранному аккаунту.",
     en: "Only objects visible to the selected account were exported.",
   },
+  CBRF_V2_TARGET_MISMATCH: {
+    ru: "База из файла CBRF 2.0 не совпадает с целевой.",
+    en: "The CBRF 2.0 file does not name the target database.",
+  },
+  CBRF_V2_OBJECT_CONTEXT_UNAVAILABLE: {
+    ru: "Контекст, права или эквивалентность объекта не подтверждены.",
+    en: "Object context, privileges or equivalence could not be verified.",
+  },
+  CBRF_V2_EXISTING_TRIGGERS: {
+    ru: "В целевой таблице есть активные триггеры вставки или обновления.",
+    en: "The target table has active insert or update triggers.",
+  },
+  CBRF_V2_OBJECT_INCOMPATIBLE: {
+    ru: "Существующий SQL-объект или контекст несовместим с файлом.",
+    en: "The existing SQL object or context is incompatible with the file.",
+  },
+  CBRF_V2_DEFINER_CHANGED: {
+    ru: "Выбрана замена владельца объекта текущим аккаунтом.",
+    en: "The object's definer is set to the current account by policy.",
+  },
+  CBRF_V2_DEFINER_UNCONFIRMED: {
+    ru: "Чужой DEFINER требует подтверждения и проверенных полномочий.",
+    en: "A foreign definer requires approval and verified privileges.",
+  },
+  CBRF_V2_OBJECT_DEPENDENCY_UNRESOLVED: {
+    ru: "Зависимость SQL-объекта не подтверждена.",
+    en: "A SQL object dependency could not be verified.",
+  },
+  CBRF_V2_OBJECT_DEPENDENCY_CYCLE: {
+    ru: "Зависимости SQL-объектов не допускают безопасного порядка.",
+    en: "SQL object dependencies do not allow a safe order.",
+  },
+  CBRF_V2_DEFERRED_ROUTINE_ORDER: {
+    ru: "Порядок цикла процедур или функций отложен до проверки сервером.",
+    en: "Routine cycle order is deferred to MySQL verification.",
+  },
   INVALID_SQL_OBJECT: {
     ru: "Недопустимый SQL в определении объекта CBRF 2.0.",
     en: "Invalid SQL in a CBRF 2.0 object definition.",
@@ -90,9 +126,9 @@ const diagnosticMessages: Readonly<
     ru: "Записи нельзя импортировать в представление.",
     en: "A view cannot be selected for data import.",
   },
-  CBRF_V2_PLANNER_NOT_AVAILABLE: {
-    ru: "Планирование импорта CBRF 2.0 пока недоступно.",
-    en: "CBRF 2.0 import planning is not available yet.",
+  CBRF_V2_EXECUTOR_NOT_AVAILABLE: {
+    ru: "Исполнение импорта CBRF 2.0 пока недоступно.",
+    en: "CBRF 2.0 import execution is not available yet.",
   },
   LATE_VERSION_DECLARATION: {
     ru: "Версия объявлена после второй строки.",

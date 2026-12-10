@@ -11,3 +11,6 @@ TZ.md
 CBRF_SPECIFICATION.md
 ARCHITECTURE.md
 DEVELOPMENT_PLAN.md
+
+packages/core/src/generated-mysql/
+packages/core/vendor/mysql-grammar/

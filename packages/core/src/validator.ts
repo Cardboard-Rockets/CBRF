@@ -47,13 +47,26 @@ export async function validateParsedDocument(
     defer("database-existence", origin);
     defer("mysql-version", origin);
     const views = new Map<string, Span>();
+    const sqlValidator = document.objects?.length
+      ? await import("./sql-object-validator.js")
+      : undefined;
     for (const object of document.objects ?? []) {
+      signal?.throwIfAborted();
       if (object.kind === "view") views.set(object.name, object.nameSpan);
-      defer(
-        "sql-object-validation",
-        object.span,
-        object.kind + "\0" + object.name,
-      );
+      const result = sqlValidator!.checkSqlObject(object);
+      if (result.status === "invalid") {
+        if (
+          !first ||
+          result.diagnostic.span.start.byteOffset < first.span.start.byteOffset
+        )
+          first = result.diagnostic;
+      } else {
+        defer(
+          "sql-object-validation",
+          object.span,
+          object.kind + "\0" + object.name,
+        );
+      }
       defer("identifier-comparison", object.nameSpan, "object-identity");
     }
     for (const definition of document.definitions) {

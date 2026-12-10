@@ -58,3 +58,9 @@ Use the Oracle-derived MySQL grammar from [ANTLR grammars-v4, Oracle profile](ht
 A local Node 24 probe accepted each of the five positive CREATE examples with parser version switches 80046, 80413 and 90704; this verifies grammar use, **not** live-server behavior. The probe's unminified bundle, including the runtime, was about 3.4 MB (0.45 MB gzip); measure installed product impact when it is integrated. node-sql-parser 5.4.0 rejected the compound trigger, procedure and function. dt-sql-parser 4.6.1 did not load directly in Node ESM; after bundling it rejected the view with ALGORITHM. Neither is used as a fallback.
 
 Parse only a single top-level statement and require the exact matching CREATE subtree, no lexer/parser recovery errors, and EOF after at most one optional terminal semicolon. Preserve the target's mode/version switches, reject unsupported context, and confirm semantics and versions on MySQL. The upstream grammar is not proof of complete coverage of all current MySQL syntax. If it cannot prove the required statement boundary, return a diagnostic rather than use regex or a second loose parser.
+
+The validation implementation uses antlr-ng 1.0.10 to generate the pinned
+parser with Node only. A successful boundary check is not a ready import plan.
+Checks that depend on the target connection or server version remain pending
+when that context is not known. This validator limits one SQL body to 512 KiB
+and 60,000 tokens; a resource-limit diagnostic never makes a plan executable.

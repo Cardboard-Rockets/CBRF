@@ -1,0 +1,239 @@
+import { Buffer } from "node:buffer";
+import {
+  BaseErrorListener,
+  CharStream,
+  CommonTokenStream,
+  Token,
+} from "antlr4ng";
+import { MySQLLexer } from "./generated-mysql/MySQLLexer.js";
+import { MySQLParser } from "./generated-mysql/MySQLParser.js";
+import SqlModes from "./generated-mysql/SqlModes.js";
+import { CbrfError, pointSpan, type Diagnostic, type Span } from "./model.js";
+import { objectSql, type SqlObjectDefinition } from "./sql-object.js";
+
+export interface SqlObjectContext {
+  /** For example, 80413 for Oracle MySQL 8.4.13. */
+  serverVersion?: number;
+  /** Exact target connection mode when the file has no stored SQL_MODE. */
+  sqlMode?: string;
+}
+
+export type SqlObjectCheck =
+  | { status: "checked" }
+  | { status: "unresolved"; reason: "server-version" | "sql-mode" }
+  | { status: "invalid"; diagnostic: Diagnostic };
+
+type Attempt = { code: string; line: number; column: number };
+const maxSqlBytes = 512 * 1024;
+const maxTokens = 60_000;
+
+function prefixFor(object: SqlObjectDefinition): string {
+  const name = "\x60" + object.name.replaceAll("\x60", "\x60\x60") + "\x60";
+  return "CREATE " + object.kind.toUpperCase() + " " + name + " ";
+}
+
+function diagnostic(
+  object: SqlObjectDefinition,
+  code: string,
+  line: number,
+  column: number,
+  prefix: string,
+): Diagnostic {
+  const fragment = object.fragments[line - 1];
+  let span: Span = object.nameSpan;
+  if (fragment) {
+    const offset = Math.max(0, column - (line === 1 ? [...prefix].length : 0));
+    const codePoints = [...fragment.text].slice(0, offset);
+    span = pointSpan({
+      line: fragment.span.start.line,
+      column: fragment.span.start.column + codePoints.length,
+      byteOffset:
+        fragment.span.start.byteOffset + Buffer.byteLength(codePoints.join("")),
+    });
+  } else if (line > object.fragments.length && object.fragments.length) {
+    span = pointSpan(object.fragments.at(-1)!.span.end);
+  }
+  const error = new CbrfError(code, span);
+  error.diagnostic.sqlObject = {
+    formatVersion: "2.0",
+    kind: object.kind,
+    name: object.name,
+  };
+  return error.diagnostic;
+}
+
+function parseWithContext(
+  object: SqlObjectDefinition,
+  prefix: string,
+  body: string,
+  version: number,
+  mode: string,
+): Attempt | undefined {
+  const lexer = new MySQLLexer(CharStream.fromString(prefix + body));
+  lexer.serverVersion = version;
+  lexer.sqlModes = SqlModes.sqlModeFromString(mode);
+  lexer.supportMle = false;
+  const tokens = new CommonTokenStream(lexer);
+  const parser = new MySQLParser(tokens);
+  parser.serverVersion = version;
+  parser.sqlModes = SqlModes.sqlModeFromString(mode);
+  parser.supportMle = false;
+  const errors: Attempt[] = [];
+  class Listener extends BaseErrorListener {
+    override syntaxError(
+      _recognizer: unknown,
+      _offending: unknown,
+      line: number,
+      column: number,
+    ): void {
+      if (!errors.length)
+        errors.push({ code: "INVALID_SQL_OBJECT", line, column });
+    }
+  }
+  lexer.removeErrorListeners();
+  lexer.addErrorListener(new Listener());
+  parser.removeErrorListeners();
+  parser.addErrorListener(new Listener());
+  try {
+    tokens.fill();
+    if (tokens.size > maxTokens)
+      return { code: "SQL_OBJECT_COMPLEXITY_LIMIT", line: 1, column: 0 };
+    if (errors.length) return errors[0];
+    const badComment = tokens
+      .getTokens()
+      .find((token) => token.type === MySQLLexer.INVALID_BLOCK_COMMENT);
+    if (badComment || lexer.isInVersionComment()) {
+      const bad = badComment ?? tokens.getTokens().at(-1);
+      return {
+        code: "INVALID_SQL_OBJECT",
+        line: bad?.line ?? 1,
+        column: bad?.column ?? 0,
+      };
+    }
+    const tree = parser.simpleStatement().createStatement();
+    if (errors.length) return errors[0];
+    const matched =
+      object.kind === "view"
+        ? tree?.createView()
+        : object.kind === "trigger"
+          ? tree?.createTrigger()
+          : object.kind === "procedure"
+            ? tree?.createProcedure()
+            : tree?.createFunction();
+    if (!matched) return { code: "INVALID_SQL_OBJECT", line: 1, column: 0 };
+    if (tokens.LA(1) === MySQLLexer.SEMICOLON_SYMBOL) tokens.consume();
+    const trailing = tokens.LT(1);
+    if (trailing && trailing.type !== Token.EOF)
+      return {
+        code: "SQL_OBJECT_EXTRA_STATEMENT",
+        line: trailing.line,
+        column: trailing.column,
+      };
+    return undefined;
+  } catch (error) {
+    if (error instanceof RangeError)
+      return { code: "SQL_OBJECT_COMPLEXITY_LIMIT", line: 1, column: 0 };
+    throw error;
+  }
+}
+
+/** Check one MySQL CREATE without invoking the server or executing its body. */
+export function checkSqlObject(
+  object: SqlObjectDefinition,
+  context: SqlObjectContext = {},
+): SqlObjectCheck {
+  const body = objectSql(object);
+  const prefix = prefixFor(object);
+  if (Buffer.byteLength(body) > maxSqlBytes)
+    return {
+      status: "invalid",
+      diagnostic: diagnostic(
+        object,
+        "SQL_OBJECT_COMPLEXITY_LIMIT",
+        1,
+        0,
+        prefix,
+      ),
+    };
+  const declaredMode = object.metadata.find(({ key }) => key === "SQL_MODE");
+  const mode =
+    typeof declaredMode?.value === "string"
+      ? declaredMode.value
+      : context.sqlMode;
+  if (context.serverVersion !== undefined && mode !== undefined) {
+    const result = parseWithContext(
+      object,
+      prefix,
+      body,
+      context.serverVersion,
+      mode,
+    );
+    return result
+      ? {
+          status: "invalid",
+          diagnostic: diagnostic(
+            object,
+            result.code,
+            result.line,
+            result.column,
+            prefix,
+          ),
+        }
+      : { status: "checked" };
+  }
+
+  // Probe representative grammar modes but don't claim server readiness.
+  // Version-gated SQL comments are context-dependent even when these samples agree.
+  if (context.serverVersion === undefined && body.includes("/*!"))
+    return { status: "unresolved", reason: "server-version" };
+  const versions =
+    context.serverVersion === undefined
+      ? [80000, 80024, 80031, 80046, 80413, 90704]
+      : [context.serverVersion];
+  const modes =
+    mode === undefined
+      ? [
+          "",
+          "ANSI_QUOTES",
+          "NO_BACKSLASH_ESCAPES",
+          "ANSI_QUOTES,NO_BACKSLASH_ESCAPES",
+        ]
+      : [mode];
+  const unresolved: SqlObjectCheck = {
+    status: "unresolved",
+    reason: context.serverVersion === undefined ? "server-version" : "sql-mode",
+  };
+  let commonError: Attempt | undefined;
+  for (const version of versions) {
+    for (const candidate of modes) {
+      const current = parseWithContext(
+        object,
+        prefix,
+        body,
+        version,
+        candidate,
+      );
+      if (!current) return unresolved;
+      if (
+        commonError &&
+        (commonError.code !== current.code ||
+          commonError.line !== current.line ||
+          commonError.column !== current.column)
+      )
+        return unresolved;
+      commonError = current;
+    }
+  }
+  return commonError
+    ? {
+        status: "invalid",
+        diagnostic: diagnostic(
+          object,
+          commonError.code,
+          commonError.line,
+          commonError.column,
+          prefix,
+        ),
+      }
+    : unresolved;
+}

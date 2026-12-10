@@ -22,3 +22,5 @@ secrets/
 /SKILLS.md
 /DEVELOPMENT_PLAN.md
 /docs/specification/stage-*.md
+
+/packages/core/src/generated-mysql/

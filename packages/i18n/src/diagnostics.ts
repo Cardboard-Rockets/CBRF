@@ -34,6 +34,18 @@ const diagnosticMessages: Readonly<
     ru: "Версия формата не поддерживается.",
     en: "Unsupported format version.",
   },
+  INVALID_SQL_OBJECT: {
+    ru: "Недопустимый SQL в определении объекта CBRF 2.0.",
+    en: "Invalid SQL in a CBRF 2.0 object definition.",
+  },
+  SQL_OBJECT_EXTRA_STATEMENT: {
+    ru: "Блок должен содержать ровно одно определение CREATE.",
+    en: "The object block must contain exactly one CREATE definition.",
+  },
+  SQL_OBJECT_COMPLEXITY_LIMIT: {
+    ru: "Превышено ограничение сложности SQL-блока.",
+    en: "SQL object complexity limit exceeded.",
+  },
   INVALID_OBJECT_METADATA: {
     ru: "Недопустимые метаданные объекта CBRF 2.0.",
     en: "Invalid CBRF 2.0 object metadata.",

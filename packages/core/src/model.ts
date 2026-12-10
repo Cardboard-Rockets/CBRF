@@ -45,6 +45,11 @@ export type ExportSchemaChangePhase =
   | "reading-rows";
 
 export interface Diagnostic {
+  sqlObject?: {
+    formatVersion: "2.0";
+    kind: "view" | "trigger" | "procedure" | "function";
+    name: string;
+  };
   exportSchemaChange?: { phase: ExportSchemaChangePhase; table?: string };
   exportRestriction?: { table: string; reason: ExportRestriction };
   related?: Span[];

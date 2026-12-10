@@ -69,6 +69,22 @@ await collect(
   "mysql2",
   fileURLToPath(new URL("../../packages/core/package.json", import.meta.url)),
 );
+await collect(
+  "antlr4ng",
+  fileURLToPath(new URL("../../packages/core/package.json", import.meta.url)),
+);
+notices.push(
+  "Oracle MySQL grammar (BSD-3-Clause)\n\n" +
+    (
+      await readFile(
+        new URL(
+          "../../packages/core/vendor/mysql-grammar/LICENSE-ORACLE.txt",
+          import.meta.url,
+        ),
+        "utf8",
+      )
+    ).trim(),
+);
 await writeFile(
   join(root, "dist", "THIRD_PARTY_NOTICES.txt"),
   "Notices for dependencies bundled with CBRF for VS Code\n\n" +

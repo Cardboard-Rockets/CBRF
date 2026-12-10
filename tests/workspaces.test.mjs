@@ -30,6 +30,7 @@ describe("npm workspace boundaries", () => {
       );
       if (name === "core") {
         expectedDependencies.mysql2 = "3.26.1";
+        expectedDependencies.antlr4ng = "3.0.16";
       }
 
       expect(manifest.name).toBe(

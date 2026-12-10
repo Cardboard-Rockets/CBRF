@@ -7,3 +7,5 @@
 *.toml text eol=lf
 # CBRF fixtures may require exact LF, CRLF and BOM bytes.
 *.cbrf -text
+
+*.g4 text eol=lf

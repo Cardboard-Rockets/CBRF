@@ -6,7 +6,8 @@
   "dependencies": {
     "@cbrf-local/shared": "0.0.0",
     "mysql2": "3.26.1",
-    "@cbrf-local/i18n": "0.0.0"
+    "@cbrf-local/i18n": "0.0.0",
+    "antlr4ng": "3.0.16"
   },
   "exports": {
     ".": {
@@ -16,6 +17,11 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prebuild": "node generate-mysql.mjs",
+    "pretypecheck": "node generate-mysql.mjs"
+  },
+  "devDependencies": {
+    "antlr-ng": "1.0.10"
   }
 }

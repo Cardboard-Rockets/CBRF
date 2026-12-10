@@ -1594,6 +1594,37 @@ test("CBRF 2.0 object profile examples compile and expose metadata on real MySQL
       await connection.query("DROP USER 'cbrf_object_reader'@'%'");
     }
 
+    const output = await mkdtemp(join(tmpdir(), "cbrf-v2-real-export-"));
+    try {
+      const file = join(output, "example.cbrf");
+      const source = await MySQLExportSession.connect(options);
+      const exported = await exportFile(file, source, {
+        mode: "structure",
+        version: "2.0",
+        tables: ["spec_items"],
+        objects: inventory,
+        dependencyPolicy: "exclude",
+      });
+      assert.equal(exported.status, "exported");
+      assert.equal(exported.objects.length, 5);
+      const parsed = await parseFile(file);
+      try {
+        assert.equal(parsed.version, "2.0");
+        assert.equal(parsed.objects.length, 5);
+        assert.equal(parsed.definitions[0].table, "spec_items");
+        const normalizer = parsed.objects.find(
+          (object) => object.name === "spec_before",
+        );
+        assert.ok(
+          normalizer.fragments.some(({ text }) => text.includes("TRIM")),
+        );
+      } finally {
+        await parsed.dispose();
+      }
+    } finally {
+      await rm(output, { recursive: true, force: true });
+    }
+
     const [[view]] = await connection.query("SHOW CREATE VIEW spec_active");
     assert.match(view["Create View"], /ALGORITHM=UNDEFINED/i);
     assert.match(view["Create View"], /SQL SECURITY INVOKER/i);

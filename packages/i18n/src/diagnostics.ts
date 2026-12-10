@@ -38,6 +38,22 @@ const diagnosticMessages: Readonly<
     ru: "Определение объекта MySQL недоступно для чтения.",
     en: "The MySQL object definition is not available for reading.",
   },
+  EXPORT_OBJECTS_REQUIRE_V2_STRUCTURE: {
+    ru: "Для SQL-объектов нужен экспорт структуры CBRF 2.0.",
+    en: "SQL objects require CBRF 2.0 structure export.",
+  },
+  EXPORT_UNRESOLVED_OBJECT_DEPENDENCY: {
+    ru: "Не удалось включить непроверенную зависимость SQL-объекта.",
+    en: "An unresolved SQL object dependency could not be included.",
+  },
+  EXPORT_OBJECTS_CHANGED: {
+    ru: "Набор SQL-объектов или их определения изменились при экспорте.",
+    en: "SQL objects or their definitions changed during export.",
+  },
+  EXPORT_VISIBLE_OBJECTS_ONLY: {
+    ru: "Экспортированы только объекты, видимые выбранному аккаунту.",
+    en: "Only objects visible to the selected account were exported.",
+  },
   INVALID_SQL_OBJECT: {
     ru: "Недопустимый SQL в определении объекта CBRF 2.0.",
     en: "Invalid SQL in a CBRF 2.0 object definition.",

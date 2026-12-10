@@ -11,6 +11,13 @@ import {
 } from "./export-format.js";
 import { CbrfError, exportSchemaChanged, pointSpan } from "./model.js";
 import type { Definition } from "./parser.js";
+import type { FormatVersion } from "./sql-object.js";
+import type { SqlObjectReference } from "./mysql-object-metadata.js";
+import {
+  planSqlObjectExport,
+  type SqlExportSource,
+} from "./export-sql-plan.js";
+import { exportSqlObject } from "./export-sql-object.js";
 
 const origin = pointSpan({ line: 1, column: 1, byteOffset: 0 });
 const fail = (code: string) => new CbrfError(code, origin, "semantic");
@@ -24,6 +31,8 @@ export type ExportDependencyPolicy = "include" | "exclude";
 export type ExportPhase = "checking" | "exporting" | "publishing";
 export interface ExportOptions {
   mode: ExportMode;
+  version?: FormatVersion;
+  objects?: readonly SqlObjectReference[];
   tables?: readonly string[];
   dependencyPolicy?: ExportDependencyPolicy;
   overwrite?: boolean;
@@ -41,7 +50,7 @@ export interface ExportTable {
 }
 
 /** Dedicated read-only source. Export owns it even if destination preflight fails. */
-export interface ExportSource {
+export interface ExportSource extends SqlExportSource {
   readonly database: string;
   listTables(signal?: AbortSignal): Promise<readonly string[]>;
   inspect(
@@ -67,6 +76,8 @@ export type ExportResult =
       omittedDependencies: string[];
       rows: number;
       tableRows: { name: string; rows: number }[];
+      version?: FormatVersion;
+      objects?: SqlObjectReference[];
     };
 
 export async function exportFile(
@@ -74,7 +85,7 @@ export async function exportFile(
   source: ExportSource,
   options: ExportOptions,
 ): Promise<ExportResult> {
-  const { signal, mode } = options;
+  const { signal, mode, version = "1.0" } = options;
   let temporary: string | undefined;
   let handle: FileHandle | undefined;
   let rows = 0;
@@ -98,13 +109,37 @@ export async function exportFile(
     )
       throw fail("EXPORT_OPTIONS_INVALID");
 
-    const inventory = options.tables
-      ? undefined
-      : await source.listTables(signal);
+    if (version !== "1.0" && version !== "2.0")
+      throw fail("EXPORT_OPTIONS_INVALID");
+    if (options.objects?.length && (version !== "2.0" || mode === "data"))
+      throw fail("EXPORT_OBJECTS_REQUIRE_V2_STRUCTURE");
+    const inventory =
+      options.tables || (version === "2.0" && options.objects)
+        ? undefined
+        : await source.listTables(signal);
     const requested = orderedUnique(options.tables ?? inventory ?? []);
-    if (!requested.length) throw fail("EXPORT_TABLES_REQUIRED");
+    const plan =
+      version === "2.0" &&
+      mode !== "data" &&
+      (options.objects?.length ||
+        (options.objects === undefined && options.tables === undefined))
+        ? await planSqlObjectExport(
+            source,
+            options.objects,
+            requested,
+            options.dependencyPolicy,
+            signal,
+          )
+        : undefined;
+    if (!requested.length && !plan?.objects.length)
+      throw fail("EXPORT_TABLES_REQUIRED");
     const graph = new Map<string, ExportTable>();
-    const pending = new Set(requested);
+    const pending = new Set([
+      ...requested,
+      ...(options.dependencyPolicy === "include"
+        ? (plan?.moreTables ?? [])
+        : []),
+    ]);
     while (pending.size) {
       aborted(signal);
       const name = pending.values().next().value!;
@@ -116,9 +151,10 @@ export async function exportFile(
         if (!graph.has(needed)) pending.add(needed);
     }
     const selected = new Set(requested);
-    const missing = orderedUnique(
-      [...graph.keys()].filter((name) => !selected.has(name)),
-    );
+    const missing = orderedUnique([
+      ...[...graph.keys()].filter((name) => !selected.has(name)),
+      ...(plan?.missing ?? []),
+    ]);
     // Case-insensitive sources still require exact canonical names from listTables.
     if (requested.some((name) => !graph.has(name)))
       throw fail("TABLE_NOT_FOUND");
@@ -167,10 +203,12 @@ export async function exportFile(
       aborted(signal);
       await handle!.writeFile(chunk, "utf8");
     };
-    await write(exportHeader(source.database));
+    await write(exportHeader(source.database, version));
     if (mode !== "data") {
       for (const table of tables)
         await write(exportDefinition(table.definition!));
+      for (const object of plan?.objects ?? [])
+        await write(exportSqlObject(object));
     }
     notify("exporting");
     for (const table of tables) {
@@ -186,6 +224,7 @@ export async function exportFile(
       }
       tableRows.push({ name: table.name, rows: count });
     }
+    await plan?.checkFreshness();
     await source.finish(signal);
     await handle.sync();
     await handle.close();
@@ -199,12 +238,19 @@ export async function exportFile(
     else await link(temporary, target);
     return {
       status: "exported",
-      scope: options.tables ? "selected" : "visible-database",
+      scope:
+        options.tables || options.objects ? "selected" : "visible-database",
       tables: exportNames,
       omittedDependencies:
         options.dependencyPolicy === "exclude" ? missing : [],
       rows,
       tableRows,
+      ...(version === "2.0"
+        ? {
+            version,
+            objects: (plan?.objects ?? []).map(({ object }) => object),
+          }
+        : {}),
     };
   } catch (error) {
     if (signal?.aborted) throw fail("CANCELLED");

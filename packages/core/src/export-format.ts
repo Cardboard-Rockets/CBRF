@@ -2,12 +2,16 @@ import { renderDefinitionLine } from "./ddl-generator.js";
 import { quoteIdentifier } from "./mysql.js";
 import { CbrfError, pointSpan } from "./model.js";
 import type { Definition } from "./parser.js";
+import type { FormatVersion } from "./sql-object.js";
 
 const origin = pointSpan({ line: 1, column: 1, byteOffset: 0 });
 export type ExportValue = string | Uint8Array | null;
 
-export function exportHeader(database: string): string {
-  return `${quoteIdentifier(database)}\n%CBRF 1.0\n`;
+export function exportHeader(
+  database: string,
+  version: FormatVersion = "1.0",
+): string {
+  return `${quoteIdentifier(database)}\n%CBRF ${version}\n`;
 }
 
 export function exportDefinition(definition: Definition): string {

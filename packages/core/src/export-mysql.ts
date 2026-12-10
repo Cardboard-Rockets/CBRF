@@ -1,3 +1,7 @@
+import type {
+  SqlObjectReference,
+  SqlObjectMetadataResult,
+} from "./mysql-object-metadata.js";
 import type { Connection, RowDataPacket } from "mysql2";
 import {
   exportMetadataDefinition,
@@ -92,6 +96,15 @@ export class MySQLExportSession implements ExportSource {
   async initialize(signal?: AbortSignal): Promise<void> {
     await this.#query("SET SESSION time_zone = '+00:00'", [], signal);
     await this.#query("SET SESSION sql_quote_show_create = 1", [], signal);
+  }
+  async listSqlObjects(signal?: AbortSignal): Promise<SqlObjectReference[]> {
+    return this.adapter.listSqlObjects(signal);
+  }
+  async sqlObject(
+    object: SqlObjectReference,
+    signal?: AbortSignal,
+  ): Promise<SqlObjectMetadataResult> {
+    return this.adapter.sqlObject(object, signal);
   }
   async listTables(signal?: AbortSignal): Promise<readonly string[]> {
     const rows = await this.#query(

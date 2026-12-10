@@ -79,6 +79,7 @@ export interface OperationTableStats extends ImportTableOutcome {
 }
 
 export interface OperationReport {
+  exportedObjects?: import("./mysql-object-metadata.js").SqlObjectReference[];
   id: string;
   operation: OperationKind;
   status: ReportStatus;
@@ -315,6 +316,8 @@ export async function runOperation(
         break;
       }
       case "export": {
+        if (request.export.version !== undefined)
+          report.version = request.export.version;
         emit("connecting");
         const source = await MySQLExportSession.connect(
           request.connection,
@@ -337,8 +340,13 @@ export async function runOperation(
         report.missingDependencies = result.omittedDependencies;
         if (result.omittedDependencies.length)
           report.warnings.push("EXPORT_DEPENDENCIES_OMITTED");
-        if (result.scope === "visible-database")
+        if (result.scope === "visible-database" && result.version !== "2.0")
           report.warnings.push("EXPORT_VISIBLE_BASE_TABLES_ONLY");
+        if (result.version === "2.0") {
+          report.exportedObjects = result.objects ?? [];
+          if (result.scope === "visible-database")
+            report.warnings.push("EXPORT_VISIBLE_OBJECTS_ONLY");
+        }
         report.tables = result.tableRows.map((table) => ({
           ...emptyCounters(),
           name: table.name,

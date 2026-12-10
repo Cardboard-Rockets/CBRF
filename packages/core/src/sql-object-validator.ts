@@ -6,7 +6,16 @@ import {
   Token,
 } from "antlr4ng";
 import { MySQLLexer } from "./generated-mysql/MySQLLexer.js";
-import { MySQLParser } from "./generated-mysql/MySQLParser.js";
+import {
+  CommonTableExpressionContext,
+  FunctionCallContext,
+  MySQLParser,
+  PreparedStatementContext,
+  ProcedureRefContext,
+  TableRefContext,
+  TriggerFollowsPrecedesClauseContext,
+} from "./generated-mysql/MySQLParser.js";
+import type { ParseTree } from "antlr4ng";
 import SqlModes from "./generated-mysql/SqlModes.js";
 import { CbrfError, pointSpan, type Diagnostic, type Span } from "./model.js";
 import { objectSql, type SqlObjectDefinition } from "./sql-object.js";
@@ -260,12 +269,19 @@ export function checkSqlObject(
     : unresolved;
 }
 
+export interface SqlObjectDependency {
+  kind: "relation" | "procedure" | "function" | "trigger";
+  name: string;
+  schema?: string;
+}
 export interface ServerCreate {
   kind: SqlObjectDefinition["kind"];
   name: string;
   schema?: string;
   tail: string;
   tokenSignature: string;
+  dependencies: SqlObjectDependency[];
+  dynamicDependencies: boolean;
   definerUser: string;
   definerHost: string;
   algorithm?: "UNDEFINED" | "MERGE" | "TEMPTABLE";
@@ -351,6 +367,87 @@ export function extractServerCreate(
   const tokenSignature = JSON.stringify(
     normalized.map(({ type, text }) => [type, text]),
   );
+  const dependencies: SqlObjectDependency[] = [];
+  let dynamicDependencies = false;
+  const stack: ParseTree[] = [definition];
+  const ctes = new Set<string>();
+  const entries: Array<{
+    kind: SqlObjectDependency["kind"];
+    name: string;
+    schema?: string;
+  }> = [];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (node instanceof PreparedStatementContext) dynamicDependencies = true;
+    if (node instanceof TriggerFollowsPrecedesClauseContext) {
+      const name = serverNamePart(node.textOrIdentifier().getText());
+      if (name) entries.push({ kind: "trigger", name });
+      else dynamicDependencies = true;
+    }
+    if (node instanceof CommonTableExpressionContext) {
+      const alias = serverNamePart(node.identifier().getText());
+      if (alias) ctes.add(alias.toLowerCase());
+      else dynamicDependencies = true;
+    }
+    const kind =
+      node instanceof TableRefContext
+        ? "relation"
+        : node instanceof ProcedureRefContext
+          ? "procedure"
+          : node instanceof FunctionCallContext
+            ? "function"
+            : undefined;
+    if (kind) {
+      const qualified = (
+        node as TableRefContext | ProcedureRefContext | FunctionCallContext
+      ).qualifiedIdentifier();
+      if (qualified) {
+        const first = serverNamePart(qualified.identifier().getText());
+        const dot = qualified.dotIdentifier();
+        const second = dot
+          ? serverNamePart(dot.identifier().getText())
+          : undefined;
+        if (first === undefined || (dot && second === undefined))
+          dynamicDependencies = true;
+        else
+          entries.push({
+            kind,
+            name: second ?? first,
+            ...(second === undefined ? {} : { schema: first }),
+          });
+      } else if (node instanceof FunctionCallContext) {
+        const name = serverNamePart(node.pureIdentifier()?.getText() ?? "");
+        if (name) entries.push({ kind, name });
+        else dynamicDependencies = true;
+      } else if (node instanceof TableRefContext) {
+        const name = serverNamePart(
+          node.dotIdentifier()?.identifier().getText() ?? "",
+        );
+        if (name) entries.push({ kind, name });
+        else dynamicDependencies = true;
+      }
+    }
+    for (let index = 0; index < node.getChildCount(); index++) {
+      const child = node.getChild(index);
+      if (child) stack.push(child);
+    }
+  }
+  const seen = new Set<string>();
+  for (const ref of entries) {
+    if (
+      ref.kind === "relation" &&
+      !ref.schema &&
+      ctes.has(ref.name.toLowerCase())
+    ) {
+      // A routine can contain multiple CTE scopes. The online dependency
+      // inventory decides whether this name is a local alias or persistent.
+      dynamicDependencies = true;
+      continue;
+    }
+    const key = JSON.stringify(ref);
+    if (!seen.has(key)) dependencies.push(ref);
+    seen.add(key);
+  }
   if (!view)
     return {
       kind,
@@ -358,6 +455,8 @@ export function extractServerCreate(
       ...(schema === undefined ? {} : { schema }),
       tail,
       tokenSignature,
+      dependencies,
+      dynamicDependencies,
       definerUser,
       definerHost,
     };
@@ -374,6 +473,8 @@ export function extractServerCreate(
     ...(schema === undefined ? {} : { schema }),
     tail,
     tokenSignature,
+    dependencies,
+    dynamicDependencies,
     definerUser,
     definerHost,
     algorithm,

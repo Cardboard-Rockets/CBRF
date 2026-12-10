@@ -10,36 +10,40 @@
 
 ## Каталог
 
-| Код                                 | Категория           | RU                                                   | EN                                                           |
-| ----------------------------------- | ------------------- | ---------------------------------------------------- | ------------------------------------------------------------ |
-| INVALID_ENCODING                    | encoding            | Некорректная кодировка или окончание строки.         | Invalid encoding or line ending.                             |
-| SYNTAX_ERROR                        | syntax              | Недопустимая конструкция CBRF.                       | Invalid CBRF construct.                                      |
-| INVALID_WHITESPACE                  | syntax              | Недопустимый пробельный символ.                      | Invalid whitespace character.                                |
-| INVALID_IDENTIFIER                  | syntax              | Некорректный идентификатор.                          | Invalid identifier.                                          |
-| INVALID_ESCAPE                      | syntax              | Некорректная escape-последовательность.              | Invalid escape sequence.                                     |
-| UNTERMINATED_STRING                 | syntax              | Строковый литерал не закрыт.                         | Unterminated string literal.                                 |
-| UNTERMINATED_BLOCK                  | syntax              | Блок не завершён разделителем.                       | Block terminator is missing.                                 |
-| UNSUPPORTED_CBRF_VERSION            | syntax              | Версия формата не поддерживается.                    | Unsupported format version.                                  |
-| MYSQL_OBJECT_DEFINITION_UNAVAILABLE | semantic            | Определение объекта MySQL недоступно для чтения.     | The MySQL object definition is not available for reading.    |
-| INVALID_SQL_OBJECT                  | syntax              | Недопустимый SQL в определении объекта CBRF 2.0.     | Invalid SQL in a CBRF 2.0 object definition.                 |
-| SQL_OBJECT_EXTRA_STATEMENT          | syntax              | Блок должен содержать ровно одно определение CREATE. | The object block must contain exactly one CREATE definition. |
-| SQL_OBJECT_COMPLEXITY_LIMIT         | syntax              | Превышено ограничение сложности SQL-блока.           | SQL object complexity limit exceeded.                        |
-| INVALID_OBJECT_METADATA             | syntax              | Недопустимые метаданные объекта CBRF 2.0.            | Invalid CBRF 2.0 object metadata.                            |
-| INVALID_OBJECT_BODY                 | syntax              | Строка SQL должна начинаться с маркера объекта.      | SQL row must start with the object row marker.               |
-| EMPTY_OBJECT_BODY                   | syntax              | У объекта нет SQL-тела.                              | Object has no SQL body.                                      |
-| OBJECT_BODY_LIMIT                   | syntax              | Превышено ограничение размера SQL-блоков.            | SQL object size limit exceeded.                              |
-| DUPLICATE_OBJECT_DEFINITION         | semantic            | Определение объекта с таким именем уже есть.         | An object with this name is already defined.                 |
-| VIEW_SELECTED_FOR_DATA              | semantic            | Записи нельзя импортировать в представление.         | A view cannot be selected for data import.                   |
-| CBRF_V2_PLANNER_NOT_AVAILABLE       | semantic            | Планирование импорта CBRF 2.0 пока недоступно.       | CBRF 2.0 import planning is not available yet.               |
-| LATE_VERSION_DECLARATION            | syntax              | Версия объявлена после второй строки.                | Version declared after the second line.                      |
-| DUPLICATE_VERSION_DECLARATION       | syntax              | Версия объявлена повторно.                           | Duplicate version declaration.                               |
-| MISSING_SELECTION                   | semantic            | Перед записью требуется выбор таблицы.               | A table selection is required before a record.               |
-| INVALID_COLUMN_SELECTION            | syntax или semantic | Некорректный список столбцов.                        | Invalid column selection.                                    |
-| DUPLICATE_COLUMN_SELECTION          | semantic            | Столбец выбран повторно.                             | Column selected more than once.                              |
-| DUPLICATE_TABLE_DEFINITION          | semantic            | Структура таблицы определена повторно.               | Table structure defined more than once.                      |
-| VALUE_COUNT_MISMATCH                | semantic            | Число значений не соответствует числу столбцов.      | Value count does not match column count.                     |
-| INVALID_BASE64                      | semantic            | Некорректное каноническое значение Base64.           | Invalid canonical Base64 value.                              |
-| UNSUPPORTED_STRUCTURE_ELEMENT       | semantic            | Элемент структуры не входит в профиль.               | Structure element is outside the profile.                    |
+| Код                                 | Категория           | RU                                                             | EN                                                           |
+| ----------------------------------- | ------------------- | -------------------------------------------------------------- | ------------------------------------------------------------ |
+| INVALID_ENCODING                    | encoding            | Некорректная кодировка или окончание строки.                   | Invalid encoding or line ending.                             |
+| SYNTAX_ERROR                        | syntax              | Недопустимая конструкция CBRF.                                 | Invalid CBRF construct.                                      |
+| INVALID_WHITESPACE                  | syntax              | Недопустимый пробельный символ.                                | Invalid whitespace character.                                |
+| INVALID_IDENTIFIER                  | syntax              | Некорректный идентификатор.                                    | Invalid identifier.                                          |
+| INVALID_ESCAPE                      | syntax              | Некорректная escape-последовательность.                        | Invalid escape sequence.                                     |
+| UNTERMINATED_STRING                 | syntax              | Строковый литерал не закрыт.                                   | Unterminated string literal.                                 |
+| UNTERMINATED_BLOCK                  | syntax              | Блок не завершён разделителем.                                 | Block terminator is missing.                                 |
+| UNSUPPORTED_CBRF_VERSION            | syntax              | Версия формата не поддерживается.                              | Unsupported format version.                                  |
+| MYSQL_OBJECT_DEFINITION_UNAVAILABLE | semantic            | Определение объекта MySQL недоступно для чтения.               | The MySQL object definition is not available for reading.    |
+| EXPORT_OBJECTS_REQUIRE_V2_STRUCTURE | semantic            | Для SQL-объектов нужен экспорт структуры CBRF 2.0.             | SQL objects require CBRF 2.0 structure export.               |
+| EXPORT_UNRESOLVED_OBJECT_DEPENDENCY | semantic            | Не удалось включить непроверенную зависимость SQL-объекта.     | An unresolved SQL object dependency could not be included.   |
+| EXPORT_OBJECTS_CHANGED              | semantic            | Набор SQL-объектов или их определения изменились при экспорте. | SQL objects or their definitions changed during export.      |
+| EXPORT_VISIBLE_OBJECTS_ONLY         | semantic            | Экспортированы только объекты, видимые выбранному аккаунту.    | Only objects visible to the selected account were exported.  |
+| INVALID_SQL_OBJECT                  | syntax              | Недопустимый SQL в определении объекта CBRF 2.0.               | Invalid SQL in a CBRF 2.0 object definition.                 |
+| SQL_OBJECT_EXTRA_STATEMENT          | syntax              | Блок должен содержать ровно одно определение CREATE.           | The object block must contain exactly one CREATE definition. |
+| SQL_OBJECT_COMPLEXITY_LIMIT         | syntax              | Превышено ограничение сложности SQL-блока.                     | SQL object complexity limit exceeded.                        |
+| INVALID_OBJECT_METADATA             | syntax              | Недопустимые метаданные объекта CBRF 2.0.                      | Invalid CBRF 2.0 object metadata.                            |
+| INVALID_OBJECT_BODY                 | syntax              | Строка SQL должна начинаться с маркера объекта.                | SQL row must start with the object row marker.               |
+| EMPTY_OBJECT_BODY                   | syntax              | У объекта нет SQL-тела.                                        | Object has no SQL body.                                      |
+| OBJECT_BODY_LIMIT                   | syntax              | Превышено ограничение размера SQL-блоков.                      | SQL object size limit exceeded.                              |
+| DUPLICATE_OBJECT_DEFINITION         | semantic            | Определение объекта с таким именем уже есть.                   | An object with this name is already defined.                 |
+| VIEW_SELECTED_FOR_DATA              | semantic            | Записи нельзя импортировать в представление.                   | A view cannot be selected for data import.                   |
+| CBRF_V2_PLANNER_NOT_AVAILABLE       | semantic            | Планирование импорта CBRF 2.0 пока недоступно.                 | CBRF 2.0 import planning is not available yet.               |
+| LATE_VERSION_DECLARATION            | syntax              | Версия объявлена после второй строки.                          | Version declared after the second line.                      |
+| DUPLICATE_VERSION_DECLARATION       | syntax              | Версия объявлена повторно.                                     | Duplicate version declaration.                               |
+| MISSING_SELECTION                   | semantic            | Перед записью требуется выбор таблицы.                         | A table selection is required before a record.               |
+| INVALID_COLUMN_SELECTION            | syntax или semantic | Некорректный список столбцов.                                  | Invalid column selection.                                    |
+| DUPLICATE_COLUMN_SELECTION          | semantic            | Столбец выбран повторно.                                       | Column selected more than once.                              |
+| DUPLICATE_TABLE_DEFINITION          | semantic            | Структура таблицы определена повторно.                         | Table structure defined more than once.                      |
+| VALUE_COUNT_MISMATCH                | semantic            | Число значений не соответствует числу столбцов.                | Value count does not match column count.                     |
+| INVALID_BASE64                      | semantic            | Некорректное каноническое значение Base64.                     | Invalid canonical Base64 value.                              |
+| UNSUPPORTED_STRUCTURE_ELEMENT       | semantic            | Элемент структуры не входит в профиль.                         | Structure element is outside the profile.                    |
 
 | COLUMN_NOT_FOUND | semantic | Столбец отсутствует в определении таблицы. | Column is absent from the table definition. |
 | DUPLICATE_COLUMN_DEFINITION | semantic | Столбец определён повторно. | Column defined more than once. |

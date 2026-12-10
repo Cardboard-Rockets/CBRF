@@ -46,6 +46,16 @@ export async function validateParsedDocument(
     const origin = pointSpan({ line: 1, column: 1, byteOffset: 0 });
     defer("database-existence", origin);
     defer("mysql-version", origin);
+    const views = new Map<string, Span>();
+    for (const object of document.objects ?? []) {
+      if (object.kind === "view") views.set(object.name, object.nameSpan);
+      defer(
+        "sql-object-validation",
+        object.span,
+        object.kind + "\0" + object.name,
+      );
+      defer("identifier-comparison", object.nameSpan, "object-identity");
+    }
     for (const definition of document.definitions) {
       signal?.throwIfAborted();
       const previous = tables.get(definition.table);
@@ -141,6 +151,11 @@ export async function validateParsedDocument(
         selection.table,
         selection.nameSpan ?? selection.span,
       );
+      const view = views.get(selection.table);
+      if (view)
+        error("VIEW_SELECTED_FOR_DATA", selection.nameSpan ?? selection.span, [
+          view,
+        ]);
       const list = selection.columns;
       if (list === "*") {
         if (definition)
@@ -163,6 +178,7 @@ export async function validateParsedDocument(
         list.forEach((name, index) => {
           const span = selection.columnSpans?.[index] ?? selection.span;
           if (
+            document.version === "1.0" &&
             list.length > 1 &&
             index === (list[0] === "*" ? 1 : list.indexOf("*"))
           )
@@ -181,7 +197,7 @@ export async function validateParsedDocument(
         selected.set(
           selection.id,
           list.map((name, index) =>
-            definition && name !== "*"
+            definition && (name !== "*" || document.version === "2.0")
               ? findColumn(
                   definition,
                   name,

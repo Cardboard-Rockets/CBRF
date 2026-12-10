@@ -34,6 +34,34 @@ const diagnosticMessages: Readonly<
     ru: "Версия формата не поддерживается.",
     en: "Unsupported format version.",
   },
+  INVALID_OBJECT_METADATA: {
+    ru: "Недопустимые метаданные объекта CBRF 2.0.",
+    en: "Invalid CBRF 2.0 object metadata.",
+  },
+  INVALID_OBJECT_BODY: {
+    ru: "Строка SQL должна начинаться с маркера объекта.",
+    en: "SQL row must start with the object row marker.",
+  },
+  EMPTY_OBJECT_BODY: {
+    ru: "У объекта нет SQL-тела.",
+    en: "Object has no SQL body.",
+  },
+  OBJECT_BODY_LIMIT: {
+    ru: "Превышено ограничение размера SQL-блоков.",
+    en: "SQL object size limit exceeded.",
+  },
+  DUPLICATE_OBJECT_DEFINITION: {
+    ru: "Определение объекта с таким именем уже есть.",
+    en: "An object with this name is already defined.",
+  },
+  VIEW_SELECTED_FOR_DATA: {
+    ru: "Записи нельзя импортировать в представление.",
+    en: "A view cannot be selected for data import.",
+  },
+  CBRF_V2_PLANNER_NOT_AVAILABLE: {
+    ru: "Планирование импорта CBRF 2.0 пока недоступно.",
+    en: "CBRF 2.0 import planning is not available yet.",
+  },
   LATE_VERSION_DECLARATION: {
     ru: "Версия объявлена после второй строки.",
     en: "Version declared after the second line.",

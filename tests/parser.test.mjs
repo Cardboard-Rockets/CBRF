@@ -15,10 +15,17 @@ describe("Core parser corpus", () => {
   for (const entry of manifest.cases.filter(
     (c) => c.validationPhase !== "offline-semantic",
   )) {
+    // This frozen case is specifically the version boundary of the 1.0 reader.
+    const options =
+      entry.id === "version-before-body"
+        ? { maxFormatVersion: "1.0" }
+        : undefined;
     it.each([1, 7, 65536])(`${entry.id} chunks=%i`, async (size) => {
       const bytes = readFileSync(new URL(entry.file, root));
       if (entry.expected.status === "invalid") {
-        await expect(parseDocument(chunks(bytes, size))).rejects.toMatchObject({
+        await expect(
+          parseDocument(chunks(bytes, size), options),
+        ).rejects.toMatchObject({
           diagnostic: {
             code: entry.expected.diagnostic.code,
             span: {
@@ -106,7 +113,7 @@ it("stops consuming source once unsupported version is known", async () => {
   let consumed = 0;
   async function* source() {
     consumed++;
-    yield Buffer.from("db\n%CBRF 2.0\n");
+    yield Buffer.from("db\n%CBRF 99.0\n");
     consumed++;
     throw new Error("must not consume");
   }

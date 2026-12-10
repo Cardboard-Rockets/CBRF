@@ -20,6 +20,13 @@
 | UNTERMINATED_STRING           | syntax              | Строковый литерал не закрыт.                    | Unterminated string literal.                   |
 | UNTERMINATED_BLOCK            | syntax              | Блок не завершён разделителем.                  | Block terminator is missing.                   |
 | UNSUPPORTED_CBRF_VERSION      | syntax              | Версия формата не поддерживается.               | Unsupported format version.                    |
+| INVALID_OBJECT_METADATA       | syntax              | Недопустимые метаданные объекта CBRF 2.0.       | Invalid CBRF 2.0 object metadata.              |
+| INVALID_OBJECT_BODY           | syntax              | Строка SQL должна начинаться с маркера объекта. | SQL row must start with the object row marker. |
+| EMPTY_OBJECT_BODY             | syntax              | У объекта нет SQL-тела.                         | Object has no SQL body.                        |
+| OBJECT_BODY_LIMIT             | syntax              | Превышено ограничение размера SQL-блоков.       | SQL object size limit exceeded.                |
+| DUPLICATE_OBJECT_DEFINITION   | semantic            | Определение объекта с таким именем уже есть.    | An object with this name is already defined.   |
+| VIEW_SELECTED_FOR_DATA        | semantic            | Записи нельзя импортировать в представление.    | A view cannot be selected for data import.     |
+| CBRF_V2_PLANNER_NOT_AVAILABLE | semantic            | Планирование импорта CBRF 2.0 пока недоступно.  | CBRF 2.0 import planning is not available yet. |
 | LATE_VERSION_DECLARATION      | syntax              | Версия объявлена после второй строки.           | Version declared after the second line.        |
 | DUPLICATE_VERSION_DECLARATION | syntax              | Версия объявлена повторно.                      | Duplicate version declaration.                 |
 | MISSING_SELECTION             | semantic            | Перед записью требуется выбор таблицы.          | A table selection is required before a record. |

@@ -4,6 +4,7 @@ export * from "./lexer.js";
 export * from "./ddl.js";
 export * from "./spool.js";
 export * from "./parser.js";
+export * from "./sql-object.js";
 export * from "./validator.js";
 export * from "./mysql-schema.js";
 export * from "./mysql.js";

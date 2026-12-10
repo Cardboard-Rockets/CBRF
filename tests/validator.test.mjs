@@ -18,6 +18,9 @@ describe("autonomous corpus validation", () => {
   it.each(cases)("$id", async (entry) => {
     const result = await validateDocument(
       Readable.from([readFileSync(new URL(entry.file, root))]),
+      entry.id === "version-before-body"
+        ? { maxFormatVersion: "1.0" }
+        : undefined,
     );
     if (entry.expected.status === "invalid") {
       expect(result.status).toBe("invalid");

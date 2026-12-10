@@ -225,6 +225,12 @@ export async function planImportFile(
     }
     document = await parseDocument(source(), options);
     const sourceFingerprint = sourceHash.digest("hex");
+    // The tables-only planner must not silently ignore unplanned 2.0 objects.
+    if (document.version === "2.0") {
+      fail("CBRF_V2_PLANNER_NOT_AVAILABLE", document.versionSpan ?? origin);
+      await dispose();
+      return invalid();
+    }
     if (
       options.expectedSourceSha256 !== undefined &&
       sourceFingerprint !== options.expectedSourceSha256

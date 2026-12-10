@@ -1739,7 +1739,12 @@ test("CBRF 2.0 creates four kinds on an isolated server and skips equivalent obj
         try {
           return await action(input);
         } catch (error) {
-          failureEvidence.push([phase, input.ref?.kind, error.serverCode]);
+          failureEvidence.push([
+            phase,
+            input.ref?.kind,
+            error.objectCreateStage,
+            error.serverCode,
+          ]);
           throw error;
         }
       };

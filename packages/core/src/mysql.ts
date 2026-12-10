@@ -837,6 +837,7 @@ export class MySQLAdapter {
 export class ImportSessionError extends CbrfError {
   readonly connectionLost: boolean;
   readonly serverCode: string | undefined;
+  objectCreateStage?: "context" | "create" | "verify";
   constructor(code: string, lost = false, serverCode?: string) {
     super(code, origin, "semantic");
     this.connectionLost = lost;
@@ -856,43 +857,14 @@ const importError = (error: unknown): ImportSessionError => {
       "PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR",
       "PROTOCOL_ENQUEUE_AFTER_QUIT",
     ].includes(raw?.code ?? "");
-  const known = [
-    "ER_DUP_ENTRY",
-    "ER_DBACCESS_DENIED_ERROR",
-    "ER_TABLEACCESS_DENIED_ERROR",
-    "ER_NO_REFERENCED_ROW_2",
-    "ER_ROW_IS_REFERENCED_2",
-    "ER_CHECK_CONSTRAINT_VIOLATED",
-    "ER_LOCK_DEADLOCK",
-    "ER_LOCK_WAIT_TIMEOUT",
-    "ER_QUERY_INTERRUPTED",
-    "ER_TABLE_EXISTS_ERROR",
-    "ER_BAD_NULL_ERROR",
-    "ER_NO_DEFAULT_FOR_FIELD",
-    "ER_TRUNCATED_WRONG_VALUE",
-    "ER_TRUNCATED_WRONG_VALUE_FOR_FIELD",
-    "ER_DATA_TOO_LONG",
-    "WARN_DATA_TRUNCATED",
-    "ER_WARN_DATA_OUT_OF_RANGE",
-    "ER_PARSE_ERROR",
-    "ER_UNSUPPORTED_PS",
-    "ER_WRONG_VALUE_FOR_VAR",
-    "ER_UNKNOWN_COLLATION",
-    "ER_UNKNOWN_CHARACTER_SET",
-    "ER_CANT_SET_VARIABLE_WHEN_OWNING_GTID",
-    "ER_NO_SUCH_TABLE",
-    "ER_BAD_FIELD_ERROR",
-    "ER_BINLOG_UNSAFE_ROUTINE",
-    "ER_BINLOG_CREATE_ROUTINE_NEED_SUPER",
-    "ER_SP_ALREADY_EXISTS",
-    "ER_SPECIFIC_ACCESS_DENIED_ERROR",
-    "ER_WRONG_TYPE_FOR_VAR",
-    "ER_WRONG_ARGUMENTS",
-  ];
+  const code = raw?.code;
   return new ImportSessionError(
     "IMPORT_QUERY_FAILED",
     lost,
-    known.includes(raw?.code ?? "") ? raw.code : undefined,
+    typeof code === "string" &&
+      /^(?:ER|WARN|PROTOCOL)_[A-Z0-9_]{1,72}$/.test(code)
+      ? code
+      : undefined,
   );
 };
 const identifierPattern = "(?:`(?:``|[^`])+`|[A-Za-z_][A-Za-z0-9_$]*)";
@@ -1090,21 +1062,40 @@ export class MySQLImportSession {
     );
     if (!context || context.databaseCollation !== compiled.databaseCollation)
       throw new ImportSessionError("CBRF_V2_OBJECT_INCOMPATIBLE");
-    const old = [
-      String(context.sqlMode),
-      String(context.clientCharset),
-      String(context.connectionCollation),
-    ];
-    const set =
-      "SET SESSION sql_mode = ?, character_set_client = ?, collation_connection = ?";
+    const previous = {
+      sql_mode: String(context.sqlMode),
+      character_set_client: String(context.clientCharset),
+      collation_connection: String(context.connectionCollation),
+    };
+    const next = {
+      sql_mode: compiled.sqlMode,
+      character_set_client: compiled.characterSetClient,
+      collation_connection: compiled.collationConnection,
+    };
+    const names = Object.keys(previous) as (keyof typeof previous)[];
+    // SET's character-set variables need literal names; never serialize arbitrary
+    // file text into SET, and avoid reassigning already-correct connection state.
+    if (
+      ![previous, next].every((values) =>
+        names.every((name) =>
+          (name === "sql_mode" ? /^[A-Za-z0-9_,]*$/ : /^[A-Za-z0-9_]+$/).test(
+            values[name],
+          ),
+        ),
+      ) ||
+      (previous.character_set_client !== next.character_set_client &&
+        /[^\x00-\x7f]/u.test(compiled.sql))
+    )
+      throw new ImportSessionError("CBRF_V2_OBJECT_CONTEXT_UNAVAILABLE");
+    const changed = names.filter((name) => previous[name] !== next[name]);
+    const apply = async (values: typeof next) => {
+      for (const name of changed)
+        await this.#query(`SET SESSION ${name} = '${values[name]}'`);
+    };
     let submitted = false;
     let acknowledged = false;
     try {
-      await this.#query(set, [
-        compiled.sqlMode,
-        compiled.characterSetClient,
-        compiled.collationConnection,
-      ]);
+      await apply(next);
       submitted = true;
       await this.#query(compiled.sql);
       acknowledged = true;
@@ -1131,12 +1122,19 @@ export class MySQLImportSession {
       )
         throw new ImportSessionError("CBRF_V2_CREATE_UNCERTAIN");
     } catch (error) {
-      if (acknowledged || (submitted && this.#cancelRequested))
-        throw new ImportSessionError("CBRF_V2_CREATE_UNCERTAIN");
-      throw error;
+      const classified =
+        acknowledged || (submitted && this.#cancelRequested)
+          ? new ImportSessionError("CBRF_V2_CREATE_UNCERTAIN")
+          : importError(error);
+      classified.objectCreateStage = acknowledged
+        ? "verify"
+        : submitted
+          ? "create"
+          : "context";
+      throw classified;
     } finally {
       try {
-        await this.#query(set, old);
+        await apply(previous);
       } catch {
         // Never reuse a connection if restoration cannot be proved.
         terminate(this.#connection);

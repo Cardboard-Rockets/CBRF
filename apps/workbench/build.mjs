@@ -27,7 +27,7 @@ await build({
   },
 });
 const bridge = await readFile(resolve(dir, "bridge.cjs"));
-const version = "1.2.5";
+const version = "2.0.0";
 const payload = gzipSync(bridge)
   .toString("base64")
   .match(/.{1,96}/gu)

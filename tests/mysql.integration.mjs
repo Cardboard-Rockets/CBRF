@@ -9,7 +9,7 @@ import {
 import { mkdtemp, writeFile, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { URL } from "node:url";
+import { URL, fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
 import process from "node:process";
@@ -2267,5 +2267,48 @@ test("CBRF 2.0 round-trips schema, rows and SQL behavior between Oracle MySQL se
     await readOnly.close();
     await Promise.all([start.end(), finish.end()]);
     await rm(path, { recursive: true, force: true });
+  }
+});
+
+test("the documented CBRF 2.0 sample imports into its named test schema", async () => {
+  const name = "demo_cbrf";
+  const file = fileURLToPath(
+    new URL("../examples/tasks-v2.cbrf", import.meta.url),
+  );
+  await admin.query("CREATE DATABASE demo_cbrf");
+  try {
+    const target = { ...options, database: name };
+    const request = { file, connection: target, databaseFromFile: true };
+    const preview = await runOperation({ ...request, operation: "dry-run" });
+    assert.equal(
+      preview.status,
+      "success",
+      JSON.stringify(preview.diagnostics),
+    );
+    assert.equal(preview.database, name);
+    assert.equal(preview.plannedObjects.length, 4);
+    assert.equal(
+      preview.plannedObjects.find(({ name }) => name === "task_list").security,
+      "INVOKER",
+    );
+    const result = await runOperation({
+      ...request,
+      operation: "import",
+      confirmed: true,
+      expectedSourceSha256: createHash("sha256")
+        .update(await readFile(file))
+        .digest("hex"),
+    });
+    assert.equal(result.status, "success", JSON.stringify(result.diagnostics));
+    assert.equal(result.counts.persisted, 1);
+    const [[row]] = await admin.query(
+      "SELECT id, title FROM demo_cbrf.task_list",
+    );
+    assert.equal(row.id, 1);
+    assert.equal(row.title, "Проверить CBRF");
+    const [[routine]] = await admin.query("SELECT demo_cbrf.double_id(3) AS n");
+    assert.equal(routine.n, 6);
+  } finally {
+    await admin.query("DROP DATABASE demo_cbrf");
   }
 });

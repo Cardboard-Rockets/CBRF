@@ -1,6 +1,6 @@
 # CardBoard Rockets Format (CBRF)
 
-[Русская страница проекта](https://cardboard-rockets.github.io/CBRF/) · [English project site](https://cardboard-rockets.github.io/CBRF/en/) · [GitHub releases](https://github.com/Cardboard-Rockets/CBRF/releases)
+[README на русском](README.ru.md) · [Русская страница проекта](https://cardboard-rockets.github.io/CBRF/) · [English project site](https://cardboard-rockets.github.io/CBRF/en/) · [GitHub releases](https://github.com/Cardboard-Rockets/CBRF/releases)
 
 CBRF is a line-oriented text format for moving selected InnoDB table definitions and rows between Oracle MySQL databases. Format **1.0** covers tables and rows. **2.0** also covers supported views, triggers, stored procedures and stored functions. You can read, edit and review a `.cbrf` file in Git. It is not a script to paste into a SQL editor or a full server backup.
 

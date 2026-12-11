@@ -1,63 +1,54 @@
 # CardBoard Rockets Format (CBRF)
 
-CBRF — текстовый формат для переноса структуры и строк между базами Oracle MySQL 8.0, 8.4 и 9.x. Версия 1.0 переносит таблицы InnoDB и данные; 2.0 добавляет представления, триггеры, процедуры и функции. Эту возможность можно попробовать в тестовых сборках 2.0. Опубликованные пакеты пока поддерживают только формат 1.0. Файл `.cbrf` можно читать, редактировать и сравнивать в Git. Это не SQL-скрипт и не полная резервная копия сервера.
+[Русская страница проекта](https://cardboard-rockets.github.io/CBRF/) · [English project site](https://cardboard-rockets.github.io/CBRF/en/) · [GitHub releases](https://github.com/Cardboard-Rockets/CBRF/releases)
 
-CBRF доступен как расширение для настольного VS Code и как плагин для классического MySQL Workbench 8.0. Отдельных CLI и Desktop-приложения нет.
+CBRF is a line-oriented text format for moving selected InnoDB table definitions and rows between Oracle MySQL databases. Format **1.0** covers tables and rows. **2.0** also covers supported views, triggers, stored procedures and stored functions. You can read, edit and review a `.cbrf` file in Git. It is not a script to paste into a SQL editor or a full server backup.
 
-## Как выглядит файл
+CBRF is available for desktop VS Code and classic MySQL Workbench 8.0. There is no separate CBRF CLI or desktop app.
+
+## A small CBRF 2.0 file
 
 ```text
-`demo`
-%CBRF 1.0
-@`users`
-|id INT NOT NULL
-|name VARCHAR(80) NOT NULL
-|PRIMARY KEY (id)
+demo_cbrf
+%CBRF 2.0
+@tasks
+|id INT NOT NULL PRIMARY KEY
+|title VARCHAR(100) NOT NULL
 ---
-|`users`|
-|`id`
-|`name`
+|tasks|
+|id
+|title
 ---
 !"1"
-!"Анна"
+!"Review the import"
+---
+view@task_list
+|%SQL_SECURITY "INVOKER"
+|AS SELECT id, title FROM tasks
 ---
 ```
 
-Первая строка задаёт имя существующей базы `demo`. Блок `@users` описывает таблицу, следующий блок выбирает столбцы, а строки с `!` задают их значения по порядку. В примере одна запись: `id = 1`, `name = Анна`. Строка `---` завершает блок.
+The first line names the existing target schema, and the second explicitly enables 2.0. The table definition starts at `@tasks`. The selection `|tasks|` sets the column order; one `!` line gives each value. The view block carries the tail of its CREATE statement: write `|AS SELECT …`, not another `CREATE VIEW`. An unprefixed `---` closes a block.
 
-Здесь выбран строгий режим импорта: если запись с таким первичным ключом уже есть, операция не будет молча её заменять. Посмотри [пример файла 2.0](examples/tasks-v2.cbrf), где к таблице добавлены все четыре вида SQL-объектов. Смена строки версии сама по себе не конвертирует файл.
+[Download the full 2.0 example](examples/tasks-v2.cbrf) to see all four SQL object types. A file without a format directive is read as 1.0. A 2.0-capable build also reads 1.0, and export defaults to 1.0. Editing the directive does not convert an existing file.
 
-## Как установить расширение
+## Use it in desktop VS Code
 
-1. Установи настольный **VS Code 1.149.0 или новее** в линейке 1.x.
-2. Скачай пакет `.vsix` из раздела **Assets** на странице [релизов](https://github.com/Cardboard-Rockets/CBRF/releases). Для MySQL 9.x нужен CBRF 1.1.0 или новее.
-3. Открой палитру команд (**Cmd+Shift+P** на Mac, **Ctrl+Shift+P** на Windows/Linux) и выбери **Extensions: Install from VSIX…**. Укажи скачанный файл.
-4. Открой `.cbrf` в обычном текстовом редакторе VS Code. Для панели операций вызови **CBRF: Open Import / Export Beside**.
+1. Use desktop **VS Code 1.149.0 or later in the 1.x line**. For 2.0, use a 2.0-capable build from [GitHub Releases](https://github.com/Cardboard-Rockets/CBRF/releases): download the VSIX and run **Extensions: Install from VSIX…** in the Command Palette. You can also find the [Marketplace listing](https://marketplace.visualstudio.com/items?itemName=cardboard-rockets.cbrf) by searching for `@id:cardboard-rockets.cbrf`; check the listed version before using a 2.0 file.
+2. Open a `.cbrf` file and choose **Open Import / Export Beside**. Use **…** in the profile selector to create or edit a profile, then enter its password and connect. Use a trusted workspace for MySQL operations.
+3. For **Export**, select the source database, format and mode. Choose a mode that includes structure to include 2.0 SQL objects. Review any dependencies before saving.
+4. For **Import**, choose the file and review the plan before confirming. The file names the target schema; you do not select a different database in the panel. **Validate** works offline, while **Dry Run** checks the planned import on MySQL without writing.
 
-## Как пользоваться
+## Use it in classic MySQL Workbench 8.0
 
-1. Нажми **Open Import / Export Beside** в правом верхнем углу текстового редактора CBRF.
-2. Выбери профиль в панели. Пункт **…** в списке профилей открывает таблицу, где их можно создать, изменить или удалить.
-3. Введи пароль в панели, нажми **Подключиться**. Базу в панели выбирай только для экспорта. Для работы с MySQL нужна доверенная рабочая область.
-4. Для **Экспорта** выбери формат, структуру, данные или оба, укажи таблицы и сохрани файл `.cbrf`. В 2.0 также можно выбрать SQL-объекты; 1.0 остаётся форматом по умолчанию.
-5. Для **Импорта** открой файл и подтверди показанный план. База берётся из первой строки файла и должна уже существовать на выбранном сервере. Начни с тестовой базы и импортируй SQL-объекты только из доверенного файла. Перед записью проверь зависимости, DEFINER и SQL SECURITY. Изменения строк идут в транзакции, но созданные таблицы и SQL-объекты могут остаться после отката. Если подтвердить фиксацию не удалось, проверь базу перед повтором.
+1. Install **[Node.js 24 LTS or later](https://nodejs.org/en/download)**. Restart Workbench after installing Node.js. No separate Python or CBRF CLI is required.
+2. Download a 2.0-capable Workbench ZIP from [GitHub Releases](https://github.com/Cardboard-Rockets/CBRF/releases) and extract it. In Workbench, choose **Scripting → Install Plugin/Module File**, select `cbrf_grt.py`, and restart Workbench.
+3. Open **Tools → Utilities → CBRF Import** or **CBRF Export**. Import uses the schema in the file; export uses the database named in the form. Click **Export** before choosing the destination file.
 
-В меню **…** рядом с кнопками доступны проверка файла, пробный импорт и сохранение последнего отчёта. Отчёт появляется внизу панели. Проверка файла доступна без подключения к MySQL также через **CBRF: Validate File**.
+## Before importing
 
-Для удалённого MySQL нужен TLS с проверкой сервера. Незашифрованное подключение можно явно разрешить только для локального адреса. Пароли в профилях не сохраняются.
+Start in a test schema. Only import SQL definitions you trust. Review the objects, dependencies, `DEFINER` and `SQL SECURITY` in the plan. CBRF does not create schemas or user accounts or grant privileges. Remote MySQL connections require verified TLS; plaintext is an explicit loopback-only option. Connection profiles do not store passwords.
 
-## Плагин для MySQL Workbench
+Row changes use a transaction. Table and object creation does not roll back with the rows. New triggers in a 2.0 snapshot are installed after the rows commit. If the operation is interrupted or partially completes, check the report and the actual database before attempting to resume.
 
-**Требуется Node.js 24 LTS или новее.** Установи Node.js перед запуском плагина и проверь версию командой `node --version`. Отдельный Python и CBRF CLI не нужны.
-
-1. Скачай `CBRF-Workbench-1.2.5.zip` из [релизов](https://github.com/Cardboard-Rockets/CBRF/releases) и распакуй архив.
-2. В классическом **MySQL Workbench 8.0** выбери **Scripting → Install Plugin/Module File**, укажи `cbrf_grt.py` и перезапусти Workbench.
-3. Открой **Tools → Utilities → CBRF Import** или **CBRF Export**. При импорте база берётся из первой строки файла; при экспорте укажи базу в форме, а имя и папку файла выбери после нажатия **Export**.
-
-Новая тестовая сборка Workbench использует тот же формат, что и расширение. О настройках и безопасном импорте см. [инструкцию Workbench](apps/workbench/README.md) и [руководство по 2.0](docs/using-cbrf-2.md).
-
-## Проверенные платформы
-
-Ядро проверено на Oracle MySQL 8.0, 8.4 и каждой серии 9.0–9.7. В CI подтверждён перенос между одноимёнными схемами на разных серверах, в том числе 8.0 → 8.4 и 8.4 → 9.7. Матрица и ограничения приведены в [совместимости](docs/compatibility.md). MariaDB и MySQL 26.x не входят в область поддержки.
-
-Лицензия: [MIT](LICENSE).
+[2.0 guide](docs/using-cbrf-2.md) · [Compatibility and test coverage](docs/compatibility.md) · [1.0 grammar](docs/specification/document-grammar.ebnf) · [2.0 grammar](docs/specification/document-grammar-v2.ebnf) · [2.0 object profile](docs/specification/object-profile-v2.md) · [MIT license](LICENSE)

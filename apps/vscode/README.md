@@ -1,18 +1,19 @@
 # CBRF for VS Code
 
-Расширение для CardBoard Rockets Format: проверка файлов `.cbrf` и перенос поддерживаемых таблиц и SQL-объектов между Oracle MySQL 8.0, 8.4 и 9.x. Работает в настольном VS Code 1.149 или новее. Отдельные CLI, Desktop и MySQL Workbench не нужны.
+Validate `.cbrf` files and transfer supported tables, rows and SQL objects between Oracle MySQL 8.0, 8.4 and 9.x. Requires desktop VS Code 1.149.0 or later in the 1.x line. No separate CLI or Workbench plugin is required.
 
-## Быстрый старт
+## Quick start
 
-1. Установи `.vsix` через **Extensions: Install from VSIX…**.
-2. Открой локальный файл `.cbrf`. По умолчанию открывается текст с подсветкой, подсказками и диагностикой.
-3. Для панели вызови **CBRF: Open Import / Export Beside**. Её также можно выбрать через **Reopen Editor With… → CBRF Import / Export**.
-4. Выбери профиль или открой таблицу профилей через **…** в выпадающем списке. В таблице можно создать, изменить и удалить профиль.
-5. Введи пароль прямо в панели, нажми **Connect**, для **Export** выбери существующую базу. **Import** и **Dry Run** берут её имя из первой строки сохранённого файла; база должна уже существовать на сервере. Операции с MySQL доступны только в доверенной рабочей области.
-6. В меню **…** рядом с кнопками находятся **Validate file**, **Preview import (dry run)** и **Save last report**. Отчёт остаётся внизу панели. Проверка без подключения доступна также через **CBRF: Validate File**.
+1. Download a VSIX from [GitHub Releases](https://github.com/Cardboard-Rockets/CBRF/releases) and choose **Extensions: Install from VSIX…** in the Command Palette.
+2. Open a local `.cbrf` file for highlighting, snippets and diagnostics. Choose **CBRF: Open Import / Export Beside** for the tools panel. You can also use **Reopen Editor With… → CBRF Import / Export**.
+3. Choose a connection profile or use **…** in the profile selector to create one. Enter the password in the panel and select **Connect**. The workspace must be trusted for MySQL operations.
+4. Choose the source database only for **Export**. **Import** and **Dry Run** take the existing target schema from the first line of the saved file.
+5. The operations menu contains **Validate file**, **Preview import (dry run)** and **Save last report**. **CBRF: Validate File** also checks a file without connecting to MySQL.
 
-Dry Run не записывает данные и не гарантирует, что состояние базы останется неизменным. Импорт требует подтверждения, сверяет сохранённый входной файл и не скрывает ошибки между строками. В 2.0 предпросмотр показывает SQL-объекты, зависимости и контекст DEFINER / SQL SECURITY. Импортируй SQL только из доверенных файлов. При откате данных ранее созданные таблицы и объекты могут остаться; они перечисляются в отчёте. Строки, уже зафиксированные до ошибки установки триггеров, не откатываются. При неподтверждённом COMMIT проверь базу вручную, не запускай импорт повторно вслепую.
+A 2.0-capable build reads both 1.0 and 2.0. Export defaults to 1.0. Choose 2.0 and a mode that includes structure to export views, stored procedures, stored functions or triggers. When a selection leaves out dependencies, review whether to include them or proceed without them. A cancellation or failure before publication does not replace an existing destination file.
 
-Тестовая сборка читает 1.0 и 2.0. Экспорт по умолчанию остаётся 1.0. Для представлений, процедур, функций и триггеров выбери 2.0 и режим со структурой. Экспортирует структуру, данные или оба сразу. Если выбранным таблицам или SQL-объектам нужны зависимости, предлагает добавить их либо сохранить явную выборку. Отмена или ошибка до публикации не заменяет старый файл.
+**Dry Run** does not write to MySQL. Before confirming **Import**, check the database, objects, dependencies, `DEFINER` and `SQL SECURITY`. Import SQL definitions only from files you trust. Newly created tables and objects may remain after a row rollback. If the rows committed but trigger installation did not finish, do not replay the rows. If MySQL did not confirm the commit, verify the database before retrying.
 
-TLS включён по умолчанию. Открытое подключение нужно явно выбрать и можно использовать только для localhost. Пароль и содержимое ключа не сохраняются в профиле. Подробный результат можно сохранить через **Save last report**.
+Verified TLS is the default. Plaintext is available only through the explicit loopback option. Passwords and key contents are not stored in profiles.
+
+[2.0 guide](https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/using-cbrf-2.md) · [Compatibility](https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/compatibility.md)

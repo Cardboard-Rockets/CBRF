@@ -1,31 +1,32 @@
-# CBRF для MySQL Workbench 8.0
+# CBRF for classic MySQL Workbench 8.0
 
-Плагин добавляет два окна: **CBRF Import** и **CBRF Export** в **Tools → Utilities**. При запуске из SQL Editor подставляются адрес, порт, пользователь и схема открытого TCP-подключения. Из главного окна доступны варианты с пометкой **(manual connection)**. Другой вариант подключения можно указать вручную. Плагин не читает пароль из Workbench или Keychain и не переиспользует SSH-туннели и сокеты Workbench.
+The plugin adds **CBRF Import** and **CBRF Export** under **Tools → Utilities**. Launch from a SQL Editor to prefill the host, port and user of an open TCP connection; export can also prefill the default schema. The **(manual connection)** entries work without an open editor. The plugin does not read Workbench or Keychain passwords or reuse Workbench SSH tunnels and sockets.
 
-## Установка
+## Install
 
-**Требуется [Node.js 24 LTS или новее](https://nodejs.org/en/download).** После установки проверь `node --version` и перезапусти Workbench. На macOS и Linux Node.js должен быть доступен самому Workbench, а не только в интерактивном терминале. Отдельный Python и CBRF CLI не нужны.
+1. Install **[Node.js 24 LTS or later](https://nodejs.org/en/download)**. Workbench must be able to find it outside your interactive shell. No separate Python or CBRF CLI is required.
+2. Extract a Workbench ZIP from [GitHub Releases](https://github.com/Cardboard-Rockets/CBRF/releases). Choose a 2.0-capable build for 2.0 files.
+3. In classic **MySQL Workbench 8.0**, choose **Scripting → Install Plugin/Module File**, select `cbrf_grt.py`, and restart Workbench.
 
-1. Установи классический **MySQL Workbench 8.0** и распакуй `CBRF-Workbench-1.2.5.zip` из [релизов](https://github.com/Cardboard-Rockets/CBRF/releases).
-2. В Workbench выбери **Scripting → Install Plugin/Module File** и укажи собранный файл `cbrf_grt.py`. Перезапусти Workbench.
-3. Открой **Tools → Utilities → CBRF Import** или **CBRF Export**. Подставленные параметры можно изменить. При работе с MySQL введи пароль. В окне экспорта **List databases…** показывает базы, доступные этому пользователю.
-4. **Open…** выбирает входной файл для **Validate**, **Dry Run** и **Import**. **Export** открывает диалог имени и папки; отмена диалога ничего не экспортирует. При импорте и пробном импорте имя базы берётся из первой строки файла, а не из текущей вкладки Workbench. Импорт сначала строит план и показывает целевую базу для подтверждения. В экспорте доступны структура, данные или оба сразу. Можно выбрать все видимые базовые таблицы либо одну таблицу вместе с её зависимостями. При ограничении отчёт указывает таблицу и причину. Режим **Data only** не переносит DDL; целевая таблица должна уже существовать.
+## Export and import
 
-### CBRF 2.0 в сборке из этой ветки
+In **CBRF Export**, enter the database or use **List databases…**. Format 1.0 is selected by default. Choose **CBRF 2.0** and a mode that includes structure to select views, triggers, stored procedures or stored functions. Review any missing dependencies before including or excluding them. **Data only** does not include SQL objects or table DDL. Select **Export** before choosing the directory and filename.
 
-Опубликованный архив 1.2.5 поддерживает формат 1.0; для описанного ниже режима используй тестовую сборку 2.0.0 или собери её по инструкции ниже. В **CBRF Export** выбери **File format → CBRF 2.0**. При экспорте структуры (с данными или без них) можно забрать все видимые SQL-объекты вместе со всеми таблицами, выбрать представления, триггеры, процедуры и функции поимённо, либо исключить их. Для выборки только SQL-объектов используй **Selected objects only**. Если выбранным объектам или таблицам нужны другие, отчёт показывает их, а окно предлагает включить зависимости, исключить их или отменить экспорт. **Data only** не включает SQL-объекты. Формат 1.0 остаётся выбранным по умолчанию.
+In **CBRF Import**, open a `.cbrf` file and run **Dry Run**. The first line names the existing target schema. Check the planned rows, objects and dependencies before confirming import. The default 2.0 policy preserves the file's `DEFINER` and blocks import if affected existing triggers could run. Only opt in to an execution-account change or existing-trigger behavior after reviewing the plan.
 
-В **CBRF Import** нажми **Dry Run**, чтобы увидеть схему из заголовка файла, список объектов и зависимости до записи. Импорт повторно проверяет файл и запрашивает подтверждение. По умолчанию сохраняется `DEFINER`, а существующие триггеры не запускаются: импорт строк блокируется, если их наличие делает восстановление небезопасным. Включай запуск существующих триггеров или замену `DEFINER` текущей учётной записью только явно. Импортируй определения только из доверенных файлов. Если операция остановилась после фиксации данных, проверь сохранённые строки и какие триггеры ещё не созданы по итоговому отчёту; не повторяй импорт вслепую.
+Import SQL definitions only from trusted files. New tables and SQL objects can remain after a row rollback. If rows committed but trigger installation did not finish, check the reported results and the database before resuming; do not simply replay the rows.
 
-**Защита.** Пароль не сохраняется и отправляется встроенному ядру через закрытый stdin, не в аргументах запуска. Для удалённых серверов нужна проверка TLS; при необходимости укажи файл CA. **Local plaintext only** доступен только для loopback. Утилита не создаёт базу: импортируй в существующую схему с именем из файла. Созданные таблицы могут остаться после отката строк. Если Workbench закрылся во время импорта, сначала проверь состояние базы, не повторяй импорт вслепую.
+Passwords are not saved and are passed to the bundled engine over standard input, not as command-line arguments. Remote connections require verified TLS; **Local plaintext only** is limited to loopback.
 
-## Сборка и проверка
+## Build from source
 
 ```sh
 npm ci
 npm run build:workbench
 ```
 
-Устанавливай `apps/workbench/dist/cbrf_grt.py`, а не одноимённый исходный шаблон. Сборка содержит тот же CBRF Core, что и расширение VS Code; формат не меняется. Каталог `dist` не коммитится. Для удаления плагина удали его пользовательский модуль из папки Workbench `modules` и перезапусти приложение.
+Install the generated `apps/workbench/dist/cbrf_grt.py`, not the source template. To uninstall, delete the installed user module from Workbench's `modules` directory and restart it.
 
-Ранее выпущенный пакет 1.2.5 проверен в MySQL Workbench на Windows, macOS и Linux. Матрица CI проверяет сборку и канал Python → Node на всех трёх ОС. Нативные окна текущей сборки проверяются отдельно в Workbench 8.0.47 на Ubuntu; открытие окон кандидатной версии на Windows и macOS этой проверкой не подтверждено. MySQL Workbench 26.x с другим API плагинов не поддерживается.
+The packaged bridge is checked on Ubuntu, macOS and Windows. Native dialog tests for the 2.0 build were run in Workbench 8.0.47 on Ubuntu; that does not verify the current native dialogs on Windows and macOS. Workbench 26.x uses a different plugin API and is not supported.
+
+[2.0 guide](https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/using-cbrf-2.md) · [Compatibility](https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/compatibility.md)

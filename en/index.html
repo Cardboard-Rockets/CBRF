@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CBRF 2.0: a text format for MySQL transfers</title>
+  <meta name="description" content="Transfer MySQL tables, rows and supported SQL objects with CBRF in VS Code or MySQL Workbench.">
+  <link rel="alternate" hreflang="ru" href="../">
+  <link rel="icon" type="image/svg+xml" href="../icon.svg">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<main><article>
+  <nav aria-label="Project links"><span>Cardboard Rockets</span><a href="https://github.com/Cardboard-Rockets/CBRF">GitHub</a><a href="https://github.com/Cardboard-Rockets/CBRF/releases">Get CBRF</a><a href="../" hreflang="ru" lang="ru" aria-label="Русская версия">Русский</a></nav>
+  <h1 id="cbrf-текстовый-формат-обмена-данными-для-mysql">CBRF 2.0: a text format for MySQL transfers</h1>
+  <p>CardBoard Rockets Format (CBRF) moves selected InnoDB tables and rows between Oracle MySQL databases. Version 2.0 also carries supported views, triggers, stored procedures and stored functions. You can read, edit and review a CBRF file in Git. It is not a full server backup or a script to paste into a SQL editor.</p>
+  <p><a href="../demo-v2.cbrf" download>Download the 2.0 example</a> · <a href="../demo.cbrf" download>Download the 1.0 example</a></p>
+  <h2 id="purpose">When to use CBRF</h2>
+  <p>Use it to move a few related tables and views to a test schema, or keep example data beside your source code. Export structure, rows or both. SQL objects are available with 2.0 when the export includes structure.</p>
+  <h2 id="syntax">What a CBRF 2.0 file looks like</h2>
+  <pre><code>demo_cbrf
+%CBRF 2.0
+
+@tasks
+|id INT NOT NULL PRIMARY KEY
+|title VARCHAR(100) NOT NULL
+---
+|tasks|
+|id
+|title
+---
+!&quot;1&quot;
+!&quot;Проверить CBRF&quot;
+---
+view@task_list
+|%SQL_SECURITY &quot;INVOKER&quot;
+|AS SELECT id, title FROM tasks
+---</code></pre>
+  <p>The first physical line names an existing schema. Put <code>%CBRF 2.0</code> on line two. <code>@tasks</code> defines a table, <code>|tasks|</code> selects columns in order, and <code>!</code> lines supply values. <code>view@task_list</code> starts a view definition. Put <code>|%KEY value</code> metadata before the SQL and prefix each SQL line with <code>|</code>. Do not add a full <code>CREATE VIEW</code> statement or a <code>DELIMITER</code> command. An unprefixed <code>---</code> closes a block.</p>
+  <p>Without a directive, the reader uses 1.0. A 2.0-capable build reads both formats, and export still defaults to 1.0. To share with a 1.0-only tool, export again in 1.0 without SQL objects. Editing the directive does not convert an existing file.</p>
+  <h2 id="preview">Preview before importing</h2>
+  <p>Create a test schema named <code>demo_cbrf</code> and run <strong>Dry Run</strong>. The target database comes from the file, so you do not pick a separate database on import. Check the plan, dependencies, <code>DEFINER</code> and <code>SQL SECURITY</code> before confirming. Only import SQL definitions you trust: they can execute database logic later.</p>
+  <p>Row changes use a transaction. Already-created tables and SQL objects can remain after rollback. For snapshot import, CBRF installs new triggers after the rows commit. Existing triggers that could run on imported rows block the safe 2.0 default; allow them only deliberately. If the commit outcome is unknown or the operation partially completes, inspect the database before retrying.</p>
+  <h2 id="try-vscode">Try it in VS Code</h2>
+  <p>Install a 2.0-capable build from <a href="https://github.com/Cardboard-Rockets/CBRF/releases">GitHub Releases</a>: download the VSIX and choose <strong>Extensions: Install from VSIX…</strong>. You can also find the extension in the <a href="https://marketplace.visualstudio.com/items?itemName=cardboard-rockets.cbrf">Marketplace</a> with <code>@id:cardboard-rockets.cbrf</code>. Check the listed version before opening a 2.0 file.</p>
+  <p>Open a file, choose <strong>Open Import / Export Beside</strong>, connect with a profile, and run <strong>Dry Run</strong>. On export, choose the source database, format and mode; review dependency choices when exporting SQL objects.</p>
+  <h2 id="mysql-workbench">Use the MySQL Workbench plugin</h2>
+  <p>Classic <strong>MySQL Workbench 8.0</strong> requires <a href="https://nodejs.org/en/download"><strong>Node.js 24 LTS or later</strong></a> for this plugin. Extract a compatible Workbench ZIP from <a href="https://github.com/Cardboard-Rockets/CBRF/releases">GitHub Releases</a>. Use <strong>Scripting → Install Plugin/Module File</strong> to install <code>cbrf_grt.py</code>, then restart Workbench.</p>
+  <p>Open <strong>CBRF Import</strong> or <strong>CBRF Export</strong> under <strong>Tools → Utilities</strong>. For import, choose a file. For export, choose the source database and click <strong>Export</strong> before choosing the output path. No separate CLI or Python installation is needed.</p>
+  <h2 id="sources">Documentation and compatibility</h2>
+  <p>The core is tested on Oracle MySQL 8.0, 8.4 and each series from 9.0 through 9.7. <a href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/compatibility.md">Coverage and limitations</a> · <a href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/using-cbrf-2.md">2.0 guide</a> · <a href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/specification/object-profile-v2.md">SQL object profile</a>.</p>
+</article></main>
+</body>
+</html>

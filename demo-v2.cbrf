@@ -1,0 +1,30 @@
+demo_cbrf
+%CBRF 2.0
+
+@tasks
+|id INT NOT NULL PRIMARY KEY
+|title VARCHAR(100) NOT NULL
+---
+|tasks|
+|id
+|title
+---
+!"1"
+!"Проверить CBRF"
+---
+view@task_list
+|%SQL_SECURITY "INVOKER"
+|AS SELECT id, title FROM tasks
+---
+function@double_id
+|(n INT) RETURNS INT DETERMINISTIC NO SQL RETURN n * 2
+---
+procedure@read_task
+|(IN wanted INT)
+|BEGIN
+|  SELECT id, title FROM tasks WHERE id = wanted;
+|END
+---
+trigger@keep_id
+|BEFORE INSERT ON tasks FOR EACH ROW SET NEW.id = NEW.id
+---

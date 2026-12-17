@@ -22,7 +22,11 @@ permissions:
 
 jobs:
   installed-vsix:
-    name: Installed VSIX (Ubuntu)
+    name: Installed VSIX (Ubuntu, VS Code ${{ matrix.vscode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        vscode: ["1.124.0", "1.148.0", "1.149.0"]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -38,7 +42,7 @@ jobs:
       - run: npm run package:vsix --workspace cbrf -- --out "$RUNNER_TEMP/cbrf-ci.vsix"
       - name: Fetch and verify the supported VS Code version
         env:
-          VSCODE_VERSION: "1.149.0"
+          VSCODE_VERSION: ${{ matrix.vscode }}
         run: |
           set -euo pipefail
           curl --retry 3 --fail --location --silent --show-error \

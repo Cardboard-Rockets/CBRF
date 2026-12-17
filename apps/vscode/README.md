@@ -1,6 +1,6 @@
 # CBRF for VS Code
 
-Validate `.cbrf` files and transfer supported tables, rows and SQL objects between Oracle MySQL 8.0, 8.4 and 9.x. Requires desktop VS Code 1.149.0 or later in the 1.x line. No separate CLI or Workbench plugin is required.
+Validate `.cbrf` files and transfer supported tables, rows and SQL objects between Oracle MySQL 8.0, 8.4 and 9.x. Requires desktop VS Code 1.124.0 or later in the 1.x line. No separate CLI or Workbench plugin is required.
 
 ## Quick start
 

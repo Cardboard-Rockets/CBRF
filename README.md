@@ -34,7 +34,7 @@ The first line names the existing target schema, and the second explicitly enabl
 
 ## Use it in desktop VS Code
 
-1. Use desktop **VS Code 1.149.0 or later in the 1.x line**. For 2.0, use a 2.0-capable build from [GitHub Releases](https://github.com/Cardboard-Rockets/CBRF/releases): download the VSIX and run **Extensions: Install from VSIX…** in the Command Palette. You can also find the [Marketplace listing](https://marketplace.visualstudio.com/items?itemName=cardboard-rockets.cbrf) by searching for `@id:cardboard-rockets.cbrf`; check the listed version before using a 2.0 file.
+1. Use desktop **VS Code 1.124.0 or later in the 1.x line**. For 2.0, use a 2.0-capable build from [GitHub Releases](https://github.com/Cardboard-Rockets/CBRF/releases): download the VSIX and run **Extensions: Install from VSIX…** in the Command Palette. You can also find the [Marketplace listing](https://marketplace.visualstudio.com/items?itemName=cardboard-rockets.cbrf) by searching for `@id:cardboard-rockets.cbrf`; check the listed version before using a 2.0 file.
 2. Open a `.cbrf` file and choose **Open Import / Export Beside**. Use **…** in the profile selector to create or edit a profile, then enter its password and connect. Use a trusted workspace for MySQL operations.
 3. For **Export**, select the source database, format and mode. Choose a mode that includes structure to include 2.0 SQL objects. Review any dependencies before saving.
 4. For **Import**, choose the file and review the plan before confirming. The file names the target schema; you do not select a different database in the panel. **Validate** works offline, while **Dry Run** checks the planned import on MySQL without writing.

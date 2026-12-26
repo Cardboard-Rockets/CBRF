@@ -4,7 +4,7 @@ coverage/
 .context-shears/
 package-lock.json
 
-# These are the approved inputs to the implementation.
+# Local development notes (not published).
 AGENTS.md
 SKILLS.md
 TZ.md

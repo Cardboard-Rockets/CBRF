@@ -21,6 +21,10 @@ secrets/
 /AGENTS.md
 /SKILLS.md
 /DEVELOPMENT_PLAN.md
+/TZ.md
+/ARCHITECTURE.md
+/CBRF_SPECIFICATION.md
+/docs/verification.md
 /docs/specification/stage-*.md
 
 /packages/core/src/generated-mysql/

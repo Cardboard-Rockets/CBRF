@@ -1,12 +1,41 @@
-# CardBoard Rockets Format (CBRF)
+<p align="center"><img src="docs/assets/cbrf-logo.png" alt="CBRF" width="112"></p>
 
-[README на русском](README.ru.md) · [Русская страница проекта](https://cardboard-rockets.github.io/CBRF/) · [English project site](https://cardboard-rockets.github.io/CBRF/en/) · [GitHub releases](https://github.com/Cardboard-Rockets/CBRF/releases)
+# CardBoard Rockets Format
 
-CBRF is a line-oriented text format for moving selected InnoDB table definitions and rows between Oracle MySQL databases. Format **1.0** covers tables and rows. **2.0** also covers supported views, triggers, stored procedures and stored functions. You can read, edit and review a `.cbrf` file in Git. It is not a script to paste into a SQL editor or a full server backup.
+**Database structure, in plain text.** Move selected MySQL tables, rows and SQL objects in a reviewable .cbrf file.
 
-CBRF is available for desktop VS Code and classic MySQL Workbench 8.0. There is no separate CBRF CLI or desktop app.
+[Русский](README.ru.md) · [**Documentation / website**](https://cardboard-rockets.github.io/CBRF/en/) · [Releases](https://github.com/Cardboard-Rockets/CBRF/releases) · [Marketplace](https://marketplace.visualstudio.com/items?itemName=cardboard-rockets.cbrf)
 
-## A small CBRF 2.0 file
+![From one database to another](docs/assets/workflow-en.svg)
+
+Export selected objects and rows to a UTF-8 file. Review it in your editor, validate it, and preview the planned import on the destination server before committing changes. Support is bounded by the implemented InnoDB and SQL object profiles. It is not a full server backup, SQL sandbox, or account migration tool.
+
+## When CBRF helps
+
+- Move selected related tables to a test environment with an existing same-named schema.
+- Keep demonstration datasets alongside source code; a text diff shows what changed.
+- Transfer structure only or rows only between compatible MySQL releases.
+
+| Tool     | Purpose                                                                                     |
+| -------- | ------------------------------------------------------------------------------------------- |
+| CSV      | Flat tabular data interchange; schema is usually described separately                       |
+| SQL dump | SQL script for server execution; a full dump solves a different problem                     |
+| CBRF     | Declarative selected supported tables, rows and objects, with validation and an import plan |
+
+## What changes in 2.0?
+
+| Capability                      | Format 1.0 | Format 2.0 |
+| ------------------------------- | ---------- | ---------- |
+| Table structure                 | Yes        | Yes        |
+| Rows                            | Yes        | Yes        |
+| Views                           | —          | Yes        |
+| Triggers                        | —          | Yes        |
+| Stored procedures and functions | —          | Yes        |
+| Default export                  | Yes        | Optional   |
+
+A 2.0-capable build reads both formats. Without a directive, 1.0 applies. Export defaults to 1.0. To downgrade, export again in 1.0 without SQL objects; editing the directive is not a conversion.
+
+## Anatomy of a file
 
 ```text
 demo_cbrf
@@ -20,7 +49,7 @@ demo_cbrf
 |title
 ---
 !"1"
-!"Review the import"
+!"Draft"
 ---
 view@task_list
 |%SQL_SECURITY "INVOKER"
@@ -28,27 +57,83 @@ view@task_list
 ---
 ```
 
-The first line names the existing target schema, and the second explicitly enables 2.0. The table definition starts at `@tasks`. The selection `|tasks|` sets the column order; one `!` line gives each value. The view block carries the tail of its CREATE statement: write `|AS SELECT …`, not another `CREATE VIEW`. An unprefixed `---` closes a block.
+CBRF describes what to transfer, not a list of SQL commands to execute. The example creates a supported table, inserts one row and defines a view. The destination schema must already exist.
 
-[Download the full 2.0 example](examples/tasks-v2.cbrf) to see all four SQL object types. A file without a format directive is read as 1.0. A 2.0-capable build also reads 1.0, and export defaults to 1.0. Editing the directive does not convert an existing file.
+| Marker           | Meaning                 |
+| ---------------- | ----------------------- |
+| `demo_cbrf`      | Existing target schema  |
+| `%CBRF 2.0`      | Explicit format version |
+| `@tasks`         | Table definition        |
+| `\|tasks\|`      | Table and column order  |
+| `!"1"`           | One value per line      |
+| `view@task_list` | View definition         |
+| `---`            | End of block            |
 
-## Use it in desktop VS Code
+The sample above illustrates syntax; the download includes all four SQL object types. [**Download example 2.0**](examples/tasks-v2.cbrf).
 
-1. Use desktop **VS Code 1.149.0 or later in the 1.x line**. For 2.0, use a 2.0-capable build from [GitHub Releases](https://github.com/Cardboard-Rockets/CBRF/releases): download the VSIX and run **Extensions: Install from VSIX…** in the Command Palette. You can also find the [Marketplace listing](https://marketplace.visualstudio.com/items?itemName=cardboard-rockets.cbrf) by searching for `@id:cardboard-rockets.cbrf`; check the listed version before using a 2.0 file.
-2. Open a `.cbrf` file and choose **Open Import / Export Beside**. Use **…** in the profile selector to create or edit a profile, then enter its password and connect. Use a trusted workspace for MySQL operations.
-3. For **Export**, select the source database, format and mode. Choose a mode that includes structure to include 2.0 SQL objects. Review any dependencies before saving.
-4. For **Import**, choose the file and review the plan before confirming. The file names the target schema; you do not select a different database in the panel. **Validate** works offline, while **Dry Run** checks the planned import on MySQL without writing.
+## Install CBRF
 
-## Use it in classic MySQL Workbench 8.0
+### Desktop VS Code
 
-1. Install **[Node.js 24 LTS or later](https://nodejs.org/en/download)**. Restart Workbench after installing Node.js. No separate Python or CBRF CLI is required.
-2. Download a 2.0-capable Workbench ZIP from [GitHub Releases](https://github.com/Cardboard-Rockets/CBRF/releases) and extract it. In Workbench, choose **Scripting → Install Plugin/Module File**, select `cbrf_grt.py`, and restart Workbench.
-3. Open **Tools → Utilities → CBRF Import** or **CBRF Export**. Import uses the schema in the file; export uses the database named in the form. Click **Export** before choosing the destination file.
+[**CBRF 2.0.1 — VSIX**](https://github.com/Cardboard-Rockets/CBRF/releases/download/v2.0.1/cbrf-2.0.1.vsix) · [Marketplace](https://marketplace.visualstudio.com/items?itemName=cardboard-rockets.cbrf)
 
-## Before importing
+1. Desktop VS Code 1.124 or later in the 1.x line.
+2. Download the VSIX. In the Command Palette, run Extensions: Install from VSIX…
+3. Open a .cbrf document and choose Open Import / Export Beside. Connect using a profile.
 
-Start in a test schema. Only import SQL definitions you trust. Review the objects, dependencies, `DEFINER` and `SQL SECURITY` in the plan. CBRF does not create schemas or user accounts or grant privileges. Remote MySQL connections require verified TLS; plaintext is an explicit loopback-only option. Connection profiles do not store passwords.
+### Classic MySQL Workbench
 
-Row changes use a transaction. Table and object creation does not roll back with the rows. New triggers in a 2.0 snapshot are installed after the rows commit. If the operation is interrupted or partially completes, check the report and the actual database before attempting to resume.
+[**CBRF 2.0.0 — Workbench ZIP**](https://github.com/Cardboard-Rockets/CBRF/releases/download/v2.0.0/CBRF-Workbench-2.0.0.zip) · [Node.js](https://nodejs.org/en/download) · [README Workbench](apps/workbench/README.md)
 
-[2.0 guide](docs/using-cbrf-2.md) · [Compatibility and test coverage](docs/compatibility.md) · [1.0 grammar](docs/specification/document-grammar.ebnf) · [2.0 grammar](docs/specification/document-grammar-v2.ebnf) · [2.0 object profile](docs/specification/object-profile-v2.md) · [MIT license](LICENSE)
+1. Install Node.js 24 LTS or later; restart Workbench.
+2. Unzip the Workbench package. Choose Scripting → Install Plugin/Module File and select cbrf_grt.py.
+3. Restart Workbench and use Tools → Utilities → CBRF Import or CBRF Export.
+
+There is no standalone CBRF CLI or desktop application. The Workbench plugin does not need a separate Python installation.
+
+## First import
+
+1. Create the empty demo_cbrf schema on a test Oracle MySQL server.
+2. Open the downloadable 2.0 example. Connect to the server using a trusted profile.
+3. In VS Code, run Validate offline. In either VS Code or Workbench, then run Dry Run with the connection. Review dependencies, DEFINER and SQL SECURITY.
+4. Confirm Import only if the plan is correct, then inspect the report and query the database.
+
+Export modes: structure only, data only, or structure and data. SQL objects require format 2.0 with structure. For import, the file names the target schema.
+
+### Duplicate-key modes
+
+| Selection syntax | Behavior                                         |
+| ---------------- | ------------------------------------------------ |
+| `\|tasks\|`      | Strict: conflict stops import                    |
+| `\|tasks\|?`     | Skip conflicting row                             |
+| `\|tasks\|+`     | Update conflicting row according to format rules |
+
+### Safety
+
+Import only trusted SQL definitions. Rows use a transaction; DDL can remain after rollback. New triggers are installed after the rows commit. Verify partial or unknown outcomes before retrying. Remote connections require verified TLS; passwords are not stored in profiles.
+
+## Compatibility
+
+| Component              | Coverage                               |
+| ---------------------- | -------------------------------------- |
+| Oracle MySQL           | 8.0, 8.4, 9.0–9.7 (tested series)      |
+| Cross-version transfer | 8.0 → 8.4; 8.4 → 9.7 verified          |
+| Desktop VS Code        | 1.124+ in 1.x with CBRF 2.0.1          |
+| Workbench              | Classic 8.0; Node.js 24+               |
+| Outside scope          | MariaDB, MySQL / Workbench 26.x, forks |
+
+See exact versions, OS coverage and limitations in [Full compatibility and test coverage](docs/compatibility.md).
+
+## Reference
+
+- [2.0 usage guide](docs/using-cbrf-2.md)
+- [Full compatibility and test coverage](docs/compatibility.md)
+- [Format reference](docs/specification/format-reference.md)
+- [Document grammar 1.0](docs/specification/document-grammar.ebnf)
+- [Document grammar 2.0](docs/specification/document-grammar-v2.ebnf)
+- [SQL object profile](docs/specification/object-profile-v2.md)
+- [DDL profile](docs/specification/ddl-profile.md)
+- [Diagnostics](docs/specification/diagnostics.md)
+- [MIT license](LICENSE)
+
+Developed by CardBoard Rockets · MIT license

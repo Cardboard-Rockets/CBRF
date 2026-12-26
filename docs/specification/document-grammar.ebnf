@@ -1,4 +1,4 @@
-(* CardBoard Rockets Format 1.0, REQ-10..23 and REQ-39..50.
+(* CardBoard Rockets Format 1.0.
    EBNF notation: [] optional, {} repetition, | alternative, comma concatenation.
    ?... ? denotes a precisely described lexical set or assertion.
    EOF asserts end of decoded input and consumes no character.

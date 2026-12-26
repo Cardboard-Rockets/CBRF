@@ -1,54 +1,461 @@
 <!doctype html>
 <html lang="ru">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CBRF 2.0: текстовый формат обмена данными для MySQL</title>
-  <meta name="description" content="Как переносить таблицы, строки и SQL-объекты MySQL с помощью CBRF в VS Code и Workbench.">
-  <link rel="alternate" hreflang="en" href="en/">
-  <link rel="icon" type="image/svg+xml" href="icon.svg">
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-<main><article>
-  <nav aria-label="Ссылки проекта"><span>Cardboard Rockets</span><a href="https://github.com/Cardboard-Rockets/CBRF">GitHub</a><a href="https://github.com/Cardboard-Rockets/CBRF/releases">Скачать CBRF</a><a href="en/" hreflang="en" lang="en" aria-label="English version">English</a></nav>
-  <h1 id="cbrf-текстовый-формат-обмена-данными-для-mysql">CBRF 2.0: текстовый формат обмена данными для MySQL</h1>
-  <p>CardBoard Rockets Format (CBRF) переносит выбранные таблицы InnoDB и строки между базами Oracle MySQL. Версия 2.0 также переносит поддерживаемые представления, триггеры, хранимые процедуры и функции. Файл можно читать, редактировать и сравнивать в Git. CBRF не заменяет полную резервную копию сервера и не является SQL-скриптом для запуска целиком.</p>
-  <p><a href="demo-v2.cbrf" download>Скачать пример 2.0</a> · <a href="demo.cbrf" download>Скачать пример 1.0</a></p>
-  <h2 id="назначение">Когда использовать CBRF</h2>
-  <p>Например, чтобы перенести несколько связанных таблиц и представлений в тестовое окружение или сохранить демонстрационные данные рядом с исходниками. При экспорте можно выбрать структуру, данные или оба компонента. SQL-объекты доступны в 2.0 в режимах со структурой.</p>
-  <h2 id="структура-файла">Как выглядит файл CBRF 2.0</h2>
-  <pre><code>demo_cbrf
-%CBRF 2.0
-
-@tasks
-|id INT NOT NULL PRIMARY KEY
-|title VARCHAR(100) NOT NULL
----
-|tasks|
-|id
-|title
----
-!&quot;1&quot;
-!&quot;Проверить CBRF&quot;
----
-view@task_list
-|%SQL_SECURITY &quot;INVOKER&quot;
-|AS SELECT id, title FROM tasks
----</code></pre>
-  <p>Первая физическая строка — имя существующей схемы. Во второй укажите <code>%CBRF 2.0</code>. Блок <code>@tasks</code> описывает таблицу, <code>|tasks|</code> задаёт порядок столбцов, строки с <code>!</code> содержат значения. <code>view@task_list</code> начинает описание представления. Метаданные <code>|%КЛЮЧ значение</code> пишутся перед SQL, каждая строка SQL начинается с <code>|</code>. Добавлять полный <code>CREATE VIEW</code> или <code>DELIMITER</code> не нужно. Строка <code>---</code> завершает блок.</p>
-  <p>Без директивы действует 1.0. Сборка с поддержкой 2.0 читает оба формата, а экспорт по умолчанию остаётся 1.0. Для совместимости с инструментом, который читает только 1.0, экспортируйте файл заново без SQL-объектов. Изменение одной строки версии не конвертирует файл.</p>
-  <h2 id="проверка-и-импорт">Проверка и безопасный импорт</h2>
-  <p>Создайте тестовую схему <code>demo_cbrf</code> и запустите <strong>Dry Run</strong>. Имя базы берётся из файла: отдельно выбирать её для импорта не нужно. Проверьте план, зависимости, <code>DEFINER</code> и <code>SQL SECURITY</code> перед подтверждением. Импортируйте SQL-объекты только из доверенного файла: их определения могут выполняться позже.</p>
-  <p>Изменения строк проходят в транзакции, но уже созданные таблицы и SQL-объекты могут остаться после отката. При восстановлении снимка новые триггеры устанавливаются после фиксации строк. Существующие триггеры, способные сработать на импортируемых строках, блокируют безопасный режим 2.0; разрешайте их запуск только осознанно. Если результат фиксации неизвестен или импорт завершился частично, проверьте состояние базы перед повторной попыткой.</p>
-  <h2 id="как-попробовать">Как попробовать в VS Code</h2>
-  <p>Установите сборку с поддержкой 2.0 из <a href="https://github.com/Cardboard-Rockets/CBRF/releases">GitHub Releases</a>: скачайте VSIX и вызовите <strong>Extensions: Install from VSIX…</strong>. Расширение также можно найти в <a href="https://marketplace.visualstudio.com/items?itemName=cardboard-rockets.cbrf">Marketplace</a> по запросу <code>@id:cardboard-rockets.cbrf</code>. Проверьте версию перед открытием файла 2.0.</p>
-  <p>Откройте файл и нажмите <strong>Open Import / Export Beside</strong>. Подключитесь через профиль и выполните <strong>Dry Run</strong>. При экспорте выберите исходную базу, формат и режим; если выбраны SQL-объекты, проверьте список зависимостей.</p>
-  <h2 id="mysql-workbench">Плагин для MySQL Workbench</h2>
-  <p>Для классического <strong>MySQL Workbench 8.0</strong> нужен <a href="https://nodejs.org/en/download"><strong>Node.js 24 LTS или новее</strong></a>. Распакуйте ZIP нужной сборки из <a href="https://github.com/Cardboard-Rockets/CBRF/releases">GitHub Releases</a>. Установите <code>cbrf_grt.py</code> через <strong>Scripting → Install Plugin/Module File</strong> и перезапустите Workbench.</p>
-  <p>Откройте <strong>CBRF Import</strong> или <strong>CBRF Export</strong> в <strong>Tools → Utilities</strong>. Для импорта укажите файл. Для экспорта укажите базу, а имя и папку файла выберите после нажатия <strong>Export</strong>. Отдельные CLI и Python не нужны.</p>
-  <h2 id="источники">Документация и совместимость</h2>
-  <p>Ядро проверено на Oracle MySQL 8.0, 8.4 и каждой серии 9.0–9.7. <a href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/compatibility.md">Покрытие тестами и ограничения</a> · <a href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/using-cbrf-2.md">Руководство по 2.0</a> · <a href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/specification/object-profile-v2.md">Профиль SQL-объектов</a>.</p>
-</article></main>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Переносите выбранные таблицы, строки и SQL-объекты MySQL в читаемом файле .cbrf."
+    />
+    <title>CBRF — Структура базы — обычным текстом.</title>
+    <link rel="alternate" hreflang="en" href="en/" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#content">К содержанию</a>
+    <header>
+      <nav class="mast" aria-label="Навигация проекта">
+        <a class="brand" href="./"
+          ><img src="icon.svg" alt="" width="32" height="32" />CBRF<span>
+            / CardBoard Rockets</span
+          ></a
+        >
+        <div class="nav-end">
+          <a href="https://github.com/Cardboard-Rockets/CBRF">GitHub ↗</a
+          ><a href="en/" lang="en" hreflang="en">EN</a>
+        </div>
+      </nav>
+    </header>
+    <main id="content" class="layout">
+      <aside>
+        <p class="side-label">Документация</p>
+        <nav aria-label="Разделы">
+          <a href="#структура-файла">Из чего состоит файл</a
+          ><a href="#versions">Что нового в 2.0?</a
+          ><a href="#назначение">Из одной базы в другую</a
+          ><a href="#как-попробовать">Установка CBRF</a
+          ><a href="#проверка-и-импорт">Первый импорт</a
+          ><a href="#compat">Совместимость</a
+          ><a href="#источники">Справочник</a>
+        </nav>
+        <div class="side-release">
+          <strong>2.0.1</strong><span>VS Code extension</span
+          ><a href="https://github.com/Cardboard-Rockets/CBRF/releases"
+            >Все релизы ↗</a
+          >
+        </div>
+      </aside>
+      <article>
+        <section
+          class="intro"
+          id="cbrf-текстовый-формат-обмена-данными-для-mysql"
+        >
+          <p class="eyebrow">CardBoard Rockets Format / 2.0</p>
+          <h1>Структура базы — обычным текстом.</h1>
+          <p class="intro-copy">
+            Переносите выбранные таблицы, строки и SQL-объекты MySQL в читаемом
+            файле .cbrf.
+          </p>
+          <a class="primary" href="#как-попробовать">Скачать ↓</a
+          ><a class="text-action" href="demo-v2.cbrf" download
+            >Скачать пример 2.0 ↗</a
+          >
+        </section>
+        <section id="структура-файла" class="syntax">
+          <div class="section-title">
+            <span>01</span>
+            <h2>Из чего состоит файл</h2>
+          </div>
+          <p>
+            CBRF описывает, что переносить, а не список команд SQL для запуска.
+            Пример создаёт поддерживаемую таблицу, вставляет одну запись и
+            определяет представление. Целевая схема должна существовать заранее.
+          </p>
+          <div class="code-sheet">
+            <div class="filebar">
+              <span
+                ><img src="icon.svg" alt="" width="20" height="20" />
+                tasks.cbrf</span
+              ><span>UTF-8 · 2.0</span>
+            </div>
+            <div class="code-lines">
+              <div class="code-line">
+                <span class="ln" aria-hidden="true">01</span
+                ><code>demo_cbrf</code
+                ><span class="annotation">Существующая целевая схема</span>
+              </div>
+              <div class="code-line marker">
+                <span class="ln" aria-hidden="true">02</span
+                ><code>%CBRF 2.0</code
+                ><span class="annotation">Версия формата</span>
+              </div>
+              <div class="code-line marker">
+                <span class="ln" aria-hidden="true">03</span><code>@tasks</code
+                ><span class="annotation">Определение таблицы</span>
+              </div>
+              <div class="code-line">
+                <span class="ln" aria-hidden="true">04</span
+                ><code>|id INT NOT NULL PRIMARY KEY</code
+                ><span class="annotation"></span>
+              </div>
+              <div class="code-line">
+                <span class="ln" aria-hidden="true">05</span
+                ><code>|title VARCHAR(100) NOT NULL</code
+                ><span class="annotation"></span>
+              </div>
+              <div class="code-line separator">
+                <span class="ln" aria-hidden="true">06</span><code>---</code
+                ><span class="annotation"></span>
+              </div>
+              <div class="code-line marker">
+                <span class="ln" aria-hidden="true">07</span><code>|tasks|</code
+                ><span class="annotation">Таблица и порядок столбцов</span>
+              </div>
+              <div class="code-line">
+                <span class="ln" aria-hidden="true">08</span><code>|id</code
+                ><span class="annotation"></span>
+              </div>
+              <div class="code-line">
+                <span class="ln" aria-hidden="true">09</span><code>|title</code
+                ><span class="annotation"></span>
+              </div>
+              <div class="code-line separator">
+                <span class="ln" aria-hidden="true">10</span><code>---</code
+                ><span class="annotation"></span>
+              </div>
+              <div class="code-line value">
+                <span class="ln" aria-hidden="true">11</span
+                ><code>!&quot;1&quot;</code
+                ><span class="annotation">Одно значение в строке</span>
+              </div>
+              <div class="code-line value">
+                <span class="ln" aria-hidden="true">12</span
+                ><code>!&quot;Draft&quot;</code><span class="annotation"></span>
+              </div>
+              <div class="code-line separator">
+                <span class="ln" aria-hidden="true">13</span><code>---</code
+                ><span class="annotation"></span>
+              </div>
+              <div class="code-line marker">
+                <span class="ln" aria-hidden="true">14</span
+                ><code>view@task_list</code
+                ><span class="annotation">Определение представления</span>
+              </div>
+              <div class="code-line">
+                <span class="ln" aria-hidden="true">15</span
+                ><code>|%SQL_SECURITY &quot;INVOKER&quot;</code
+                ><span class="annotation"></span>
+              </div>
+              <div class="code-line">
+                <span class="ln" aria-hidden="true">16</span
+                ><code>|AS SELECT id, title FROM tasks</code
+                ><span class="annotation"></span>
+              </div>
+              <div class="code-line separator">
+                <span class="ln" aria-hidden="true">17</span><code>---</code
+                ><span class="annotation">Конец блока</span>
+              </div>
+            </div>
+          </div>
+          <p class="caption">
+            Пример выше иллюстрирует синтаксис; скачиваемый файл содержит все
+            четыре типа SQL-объектов.
+            <a href="demo.cbrf" download>Пример 1.0</a>.
+          </p>
+        </section>
+        <section id="versions">
+          <div class="section-title">
+            <span>02</span>
+            <h2>Что нового в 2.0?</h2>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Возможность</th>
+                <th scope="col">Формат 1.0</th>
+                <th scope="col">Формат 2.0</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Структура таблиц</th>
+                <td>Да</td>
+                <td>Да</td>
+              </tr>
+              <tr>
+                <th scope="row">Записи</th>
+                <td>Да</td>
+                <td>Да</td>
+              </tr>
+              <tr>
+                <th scope="row">Представления</th>
+                <td>—</td>
+                <td>Да</td>
+              </tr>
+              <tr>
+                <th scope="row">Триггеры</th>
+                <td>—</td>
+                <td>Да</td>
+              </tr>
+              <tr>
+                <th scope="row">Процедуры и функции</th>
+                <td>—</td>
+                <td>Да</td>
+              </tr>
+              <tr>
+                <th scope="row">Экспорт по умолчанию</th>
+                <td>Да</td>
+                <td>На выбор</td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            Сборка с поддержкой 2.0 читает оба формата. Без директивы действует
+            1.0. Экспорт по умолчанию — 1.0. Для совместимости экспортируйте
+            заново в 1.0 без SQL-объектов: смена директивы не конвертирует файл.
+          </p>
+        </section>
+        <section id="назначение">
+          <div class="section-title">
+            <span>03</span>
+            <h2>Из одной базы в другую</h2>
+          </div>
+          <p>
+            Экспортируйте выбранные объекты и записи в UTF-8-файл. Изучите его в
+            редакторе, проверьте синтаксис и план переноса на целевом сервере
+            перед записью данных.
+          </p>
+          <figure>
+            <picture
+              ><source
+                media="(max-width: 520px)"
+                srcset="workflow-ru-mobile.svg" />
+              <img
+                src="workflow-ru.svg"
+                alt="Из одной базы в другую"
+                width="1040"
+                height="380"
+            /></picture>
+            <figcaption>
+              Режимы экспорта: только структура, только данные или структура и
+              данные. Для SQL-объектов нужен формат 2.0 с включённой структурой.
+              При импорте целевая схема указана в файле.
+            </figcaption>
+          </figure>
+        </section>
+        <section id="как-попробовать">
+          <div class="section-title">
+            <span>04</span>
+            <h2>Установка CBRF</h2>
+          </div>
+          <div class="installrow">
+            <div>
+              <h3>Настольный VS Code</h3>
+              <span class="version">CBRF 2.0.1 · VSIX</span>
+            </div>
+            <div>
+              <ol>
+                <li>Настольный VS Code 1.124 или новее в линейке 1.x.</li>
+                <li>
+                  Скачайте VSIX. В палитре команд выберите Extensions: Install
+                  from VSIX…
+                </li>
+                <li>
+                  Откройте .cbrf и выберите Open Import / Export Beside.
+                  Подключитесь через профиль.
+                </li>
+              </ol>
+              <a
+                class="primary"
+                href="https://github.com/Cardboard-Rockets/CBRF/releases/download/v2.0.1/cbrf-2.0.1.vsix"
+                >cbrf-2.0.1.vsix ↓</a
+              ><a
+                class="text-action"
+                href="https://marketplace.visualstudio.com/items?itemName=cardboard-rockets.cbrf"
+                >Marketplace ↗</a
+              >
+            </div>
+          </div>
+          <div class="installrow" id="mysql-workbench">
+            <div>
+              <h3>Классический MySQL Workbench</h3>
+              <span class="version">CBRF 2.0.0 · ZIP</span>
+            </div>
+            <div>
+              <ol>
+                <li>
+                  Установите Node.js 24 LTS или новее; перезапустите Workbench.
+                </li>
+                <li>
+                  Распакуйте архив. В Scripting → Install Plugin/Module File
+                  выберите cbrf_grt.py.
+                </li>
+                <li>
+                  Перезапустите Workbench. Откройте Tools → Utilities → CBRF
+                  Import или CBRF Export.
+                </li>
+              </ol>
+              <a
+                class="primary"
+                href="https://github.com/Cardboard-Rockets/CBRF/releases/download/v2.0.0/CBRF-Workbench-2.0.0.zip"
+                >Workbench ZIP ↓</a
+              ><a class="text-action" href="https://nodejs.org/en/download"
+                >Node.js ↗</a
+              >
+            </div>
+          </div>
+        </section>
+        <section id="проверка-и-импорт">
+          <div class="section-title">
+            <span>05</span>
+            <h2>Первый импорт</h2>
+          </div>
+          <ol>
+            <li>
+              Создайте пустую схему demo_cbrf на тестовом сервере Oracle MySQL.
+            </li>
+            <li>
+              Откройте скачанный пример 2.0. Подключитесь к серверу через
+              доверенный профиль.
+            </li>
+            <li>
+              В VS Code запустите Validate без подключения. В VS Code или
+              Workbench затем выполните Dry Run с подключением. Изучите
+              зависимости, DEFINER и SQL SECURITY.
+            </li>
+            <li>
+              Подтвердите Import, только если план верен. Изучите отчёт и
+              проверьте данные в базе.
+            </li>
+          </ol>
+          <a class="text-action" href="demo-v2.cbrf" download
+            >Скачать пример 2.0 ↓</a
+          >
+          <div class="notice">
+            <strong>Перед записью</strong>
+            <p>
+              Импортируйте SQL-определения только из доверенных файлов. Записи
+              идут в транзакции; DDL может остаться после отката. Новые триггеры
+              устанавливаются после фиксации строк. При частичном или
+              неизвестном результате сначала проверьте базу. Удалённое
+              подключение требует TLS с проверкой сервера; пароли в профилях не
+              хранятся.
+            </p>
+          </div>
+        </section>
+        <section id="compat">
+          <div class="section-title">
+            <span>06</span>
+            <h2>Совместимость</h2>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Компонент</th>
+                <th scope="col">Поддержка</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Oracle MySQL</th>
+                <td>8.0, 8.4, 9.0–9.7 (проверенные серии)</td>
+              </tr>
+              <tr>
+                <th scope="row">Межверсионный перенос</th>
+                <td>8.0 → 8.4; 8.4 → 9.7 проверены</td>
+              </tr>
+              <tr>
+                <th scope="row">Настольный VS Code</th>
+                <td>1.124+ в линейке 1.x с CBRF 2.0.1</td>
+              </tr>
+              <tr>
+                <th scope="row">Workbench</th>
+                <td>Классический 8.0; Node.js 24+</td>
+              </tr>
+              <tr>
+                <th scope="row">Вне области поддержки</th>
+                <td>MariaDB, MySQL / Workbench 26.x, форки</td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            Поддержка ограничена реализованными профилями InnoDB и SQL-объектов.
+            Это не полная резервная копия сервера, не песочница SQL и не
+            инструмент переноса аккаунтов.
+          </p>
+          <a
+            href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/compatibility.md"
+            >Совместимость и покрытие тестами ↗</a
+          >
+        </section>
+        <section id="источники">
+          <div class="section-title">
+            <span>07</span>
+            <h2>Справочник</h2>
+          </div>
+          <ul class="ref-list">
+            <li>
+              <a
+                href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/specification/format-reference.md"
+                >Справочник синтаксиса</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/using-cbrf-2.md"
+                >Руководство по 2.0</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/compatibility.md"
+                >Совместимость и покрытие тестами</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/specification/document-grammar.ebnf"
+                >Грамматика 1.0</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/specification/document-grammar-v2.ebnf"
+                >Грамматика 2.0</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/specification/object-profile-v2.md"
+                >Профиль SQL-объектов</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/specification/ddl-profile.md"
+                >Профиль DDL</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://github.com/Cardboard-Rockets/CBRF/blob/main/docs/specification/diagnostics.md"
+                >Диагностики</a
+              >
+            </li>
+            <li>
+              <a
+                href="https://github.com/Cardboard-Rockets/CBRF/blob/main/LICENSE"
+                >Лицензия MIT</a
+              >
+            </li>
+          </ul>
+        </section>
+        <footer>
+          Разработано CardBoard Rockets · лицензия MIT
+          <a href="https://github.com/Cardboard-Rockets/CBRF">GitHub ↗</a>
+        </footer>
+      </article>
+    </main>
+  </body>
 </html>
